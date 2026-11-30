@@ -4,9 +4,16 @@ import { parseToolInput, TOOL_DESCRIPTION, TOOL_INPUT_SCHEMA } from './tool';
 
 const ACTION_REASON = 'action must be list, show, add, done or drop';
 const ADD_REASON = 'add needs a note that is not empty';
-const IDS_REASON =
-    'show, done and drop need ids from a listing: the 8 characters in square brackets on a line, without the ' +
-    'brackets; list first';
+
+// The reason of a show, done or drop without valid ids: it names the field and shows a whole call of the refused
+// action, since a conversation begun under an earlier version still reads that version's description of the tool.
+function idsReason(action: 'show' | 'done' | 'drop'): string {
+    return (
+        `${action} needs ids, a list with the id of each note: the 8 characters in square brackets on its line of a ` +
+        `listing, without the brackets, as in { "action": "${action}", "ids": ["07be33aa"] }; number and text are ` +
+        'not read; list first when you have no listing'
+    );
+}
 
 // The keys every call carries beside the tool's own arguments.
 const RESERVED = { tool: 'mcp__laterbox__queue', tool_use_id: 'toolu_01', consent: 'The user asked for it' } as const;
@@ -40,16 +47,21 @@ const REFUSED: ReadonlyArray<readonly [string, unknown, string]> = [
         { action: 'add', note: ASTRAL.repeat(2_001) },
         'the note is 2001 characters and the limit is 2000; shorten it and park it again',
     ],
-    ['show without ids', { action: 'show' }, IDS_REASON],
-    ['done without ids', { action: 'done' }, IDS_REASON],
-    ['drop without ids', { action: 'drop' }, IDS_REASON],
-    ['done with no id in ids', { action: 'done', ids: [] }, IDS_REASON],
-    ['drop with ids that is not an array', { action: 'drop', ids: 'ea2c489f' }, IDS_REASON],
-    ['show with an id that is not a string', { action: 'show', ids: ['ea2c489f', 7] }, IDS_REASON],
-    ['done with an id of 6 characters', { action: 'done', ids: ['ea2c48'] }, IDS_REASON],
-    ['drop with an id in its square brackets', { action: 'drop', ids: ['[ea2c489f]'] }, IDS_REASON],
-    ['done with an id in upper case', { action: 'done', ids: ['EA2C489F'] }, IDS_REASON],
-    ['done in the old form of a number and a text', { action: 'done', number: 1, text: 'a' }, IDS_REASON],
+    ['show without ids', { action: 'show' }, idsReason('show')],
+    ['done without ids', { action: 'done' }, idsReason('done')],
+    ['drop without ids', { action: 'drop' }, idsReason('drop')],
+    ['done with no id in ids', { action: 'done', ids: [] }, idsReason('done')],
+    ['drop with ids that is not an array', { action: 'drop', ids: 'ea2c489f' }, idsReason('drop')],
+    ['show with an id that is not a string', { action: 'show', ids: ['ea2c489f', 7] }, idsReason('show')],
+    ['done with an id of 6 characters', { action: 'done', ids: ['ea2c48'] }, idsReason('done')],
+    ['drop with an id in its square brackets', { action: 'drop', ids: ['[ea2c489f]'] }, idsReason('drop')],
+    ['done with an id in upper case', { action: 'done', ids: ['EA2C489F'] }, idsReason('done')],
+    ['done in the old form of a number and a text', { action: 'done', number: 1, text: 'a' }, idsReason('done')],
+    [
+        'drop in the old form, the text a listing line with its id',
+        { action: 'drop', number: 19, text: '[4ae132e7] Fix the 36 tests that fail on SQL Server (same ...' },
+        idsReason('drop'),
+    ],
 ];
 for (const [name, input, reason] of REFUSED) {
     test(`${name} is refused`, async () => {
@@ -108,6 +120,18 @@ for (const [name, input, request] of ACCEPTED) {
         expect(parseToolInput(input)).toStrictEqual({ ok: true, request });
     });
 }
+
+// The whole reason, spelled out once: a model that reads an earlier version's description (a conversation resumed
+// after an update) learns from it alone which field takes the ids and what a call looks like.
+test('the reason of a close without ids names the field and shows the call', async () => {
+    expect(parseToolInput({ action: 'done', number: 19, text: '4ae132e7' })).toEqual({
+        ok: false,
+        reason:
+            'done needs ids, a list with the id of each note: the 8 characters in square brackets on its line of a ' +
+            'listing, without the brackets, as in { "action": "done", "ids": ["07be33aa"] }; number and text are not ' +
+            'read; list first when you have no listing',
+    });
+});
 
 test('the note built of spaced words is 2593 characters as given', async () => {
     expect(SPACED_NOTE.length).toBe(2_593);

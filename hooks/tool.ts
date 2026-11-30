@@ -19,9 +19,18 @@ const ID_PATTERN = /^[0-9a-f]{8}$/;
 // The reasons a call is refused; the hooks module puts `later: ` before them.
 const ACTION_REASON = 'action must be list, show, add, done or drop';
 const ADD_REASON = 'add needs a note that is not empty';
-const IDS_REASON =
-    'show, done and drop need ids from a listing: the 8 characters in square brackets on a line, without the ' +
-    'brackets; list first';
+
+// The reason of a show or a close without valid ids (6.2). It names the field and shows a whole call of the refused
+// action, and says the old form's fields are not read: a conversation begun under an earlier version is sent that
+// version's description of the tool until it is compacted, a resume included, so this reason is the one text such a
+// conversation reads from the version that answers its calls.
+function idsReason(action: 'show' | 'done' | 'drop'): string {
+    return (
+        `${action} needs ids, a list with the id of each note: the 8 characters in square brackets on its line of a ` +
+        `listing, without the brackets, as in { "action": "${action}", "ids": ["07be33aa"] }; number and text are ` +
+        'not read; list first when you have no listing'
+    );
+}
 
 // The reason of a note over the limit, with its length and what to do (5.1).
 function limitReason(length: number): string {
@@ -99,7 +108,7 @@ export function parseToolInput(
         const ids = 'ids' in input ? input.ids : undefined;
         return isIdList(ids)
             ? { ok: true, request: { action, ids: [...new Set(ids)] } }
-            : { ok: false, reason: IDS_REASON };
+            : { ok: false, reason: idsReason(action) };
     }
     return { ok: false, reason: ACTION_REASON };
 }

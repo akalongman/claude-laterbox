@@ -1567,10 +1567,14 @@ function ID(text: string): string {
     return noteId(text, 1);
 }
 
-// The reason of a show, done or drop without valid ids.
-const IDS_REASON =
-    'later: show, done and drop need ids from a listing: the 8 characters in square brackets on a line, without the ' +
-    'brackets; list first';
+// The reason of a show, done or drop without valid ids, which shows a call of the refused action.
+function idsReason(action: 'show' | 'done' | 'drop'): string {
+    return (
+        `later: ${action} needs ids, a list with the id of each note: the 8 characters in square brackets on its ` +
+        `line of a listing, without the brackets, as in { "action": "${action}", "ids": ["07be33aa"] }; number and ` +
+        'text are not read; list first when you have no listing'
+    );
+}
 
 // The reason of an add over the tool's limit, for a note of 2,001 characters.
 const LIMIT_REASON = 'later: the note is 2001 characters and the limit is 2000; shorten it and park it again';
@@ -1692,9 +1696,9 @@ test('an invalid tool input is refused without a run', async ($, on) => {
         await $.tool.call({ tool: QUEUE_TOOL, action: 'peek' }),
     ];
     expect(results).toEqual([
-        { deny: IDS_REASON },
-        { deny: IDS_REASON },
-        { deny: IDS_REASON },
+        { deny: idsReason('done') },
+        { deny: idsReason('drop') },
+        { deny: idsReason('drop') },
         { deny: 'later: add needs a note that is not empty' },
         { deny: 'later: action must be list, show, add, done or drop' },
     ]);

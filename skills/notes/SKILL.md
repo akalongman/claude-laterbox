@@ -73,6 +73,10 @@ tell the user it was shortened.
    Several notes go in one call.
 7. When a `done` or `drop` is refused, show the user its one-line reason as
    it reads. Then:
+   - "needs ids": nothing ran, and the call was not in the form the tool
+     takes. A conversation begun under an earlier version of the plugin still
+     reads that version's description of the tool. Repeat the close once in
+     the form the reason shows, with ids from your listing.
    - "no open note" or "changed since it was listed": nothing was closed and
      your listing was out of date. List again and repeat the close once with
      the ids that are still listed, which name the same, unchanged notes. For
@@ -87,7 +91,8 @@ tell the user it was shortened.
 
 An id is the 8 characters between the square brackets of a listing line, given
 without the brackets. For the line ` 2. [07be33aa] renew the certificate (3d)`
-the call is `{ action: "done", ids: ["07be33aa"] }`.
+the call is `{ action: "done", ids: ["07be33aa"] }`. A `show` refused with
+"needs ids" is repeated once the same way.
 
 When the tool refuses any other call, or cannot complete it, show the user its
 one-line reason as it reads.

@@ -277,7 +277,15 @@ What the hooks module does, call by call:
   no lock, as in every earlier version. A
   call with another action, an empty note, or a `show`, `done` or `drop`
   without valid ids is refused with a one-line reason starting `later:`,
-  and nothing runs. The module serves the tool itself: its `tool.call`
+  and nothing runs. For a `show`, `done` or `drop` the reason names the
+  `ids` field and shows a whole call, because the description is not
+  always the current one: Claude Code sends a conversation the tool
+  description that conversation first sent, after a resume too, until the
+  conversation is compacted. A conversation begun before an update that
+  changed the tool's input (0.4.0 did) therefore still reads the old
+  description, and learns the new form from that refusal; by Claude
+  Code's rule, `/compact` brings it the current description. The module
+  serves the tool itself: its `tool.call`
   hook answers each call with a result built from the engine's output, or
   with a refusal, before Claude Code's permission step, so the tool shows no
   permission dialog and needs no allow rule. A deny rule for
