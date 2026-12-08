@@ -252,3 +252,11 @@ test('a park answer is cut and any other engine line is kept', async () => {
     expect(parkedOf(`later: parked -> ${CERT}`)).toBe(`later: parked -> ${CERT}`);
     expect(parkedOf('later: nothing to park (empty note)')).toBe('later: nothing to park (empty note)');
 });
+
+// The engine's second line, the park notice, is not part of the note: the cut stops at the first line's end.
+test('a park answer keeps the line after the cut note', async () => {
+    const notice =
+        "later: this note is in /home/u/notes/LATER.local.md, not in the queue of this session's project (app)";
+    expect(parkedOf(`later: parked -> ${LONG}\n${notice}`)).toBe(`later: parked -> ${LONG.slice(0, 97)}...\n${notice}`);
+    expect(parkedOf(`later: parked -> ${CERT}\n${notice}`)).toBe(`later: parked -> ${CERT}\n${notice}`);
+});

@@ -40,6 +40,12 @@ with `(typed: <text>)`. When every rewrite path fails, the typed text is
 stored. The setting `laterbox.rewrite` chooses the model or turns the rewrite
 off; [What it sends](#what-it-sends) says what each choice sends.
 
+A note is parked in the queue of the folder the session is in at that moment.
+When the session has moved since it started and that is another queue file
+than the one of the session's project, a second line says so: `later: this
+note is in <file>, not in the queue of this session's project (<project>)`.
+The tool's `add` answers with the same second line.
+
 The output row reaches the model with the next user message, together with a
 hidden note that the parked text is a reminder for a later session, not a
 task for now.
@@ -157,7 +163,10 @@ under Git Bash. BusyBox systems and WSL are untested.
 
 ### Claude Code
 
-Laterbox needs Claude Code 2.1.296 or later. `/later`, its pane and the
+Laterbox needs Claude Code 2.1.339 or later. `plugin.json` states that range
+under `engines`, which Claude Code enforces from 2.1.323: an older release
+in that span does not install, update or load the plugin. `/later`, its
+pane and the
 skill's tool run in the terminal CLI: the plugin's hooks module starts the
 engine through process calls that Claude Code's module API marks as CLI only.
 The desktop app is untested. The session-start line appears in terminal
@@ -207,8 +216,12 @@ What the hooks module does, call by call:
   expanded), and standard input passes the text unchanged. The environment
   variable `CLAUDE_PLUGIN_OPTION_FILE` carries the queue file setting, and
   `LATER_INPUT=stdin` tells the engine to read the texts, and the tool's
-  numbers, from standard input. The engine runs in the session's working
-  directory and finds the queue from there. Nothing else is run.
+  numbers, from standard input. An `add` run also gets
+  `LATER_SESSION_DIR`, the folder of the session's project as Claude Code
+  names it for a command hook (`process.hookEnv`, of which the plugin reads
+  `CLAUDE_PROJECT_DIR` alone), so the engine can say when a note went to
+  another queue. The engine runs in the session's working directory and
+  finds the queue from there. Nothing else is run.
 - **What it reads.** The conversation's newest messages
   (`session.messages`), only to build the rewrite's excerpt for the model
   call below; and its own pane state (the queue as listed, the selected
@@ -469,7 +482,7 @@ declarations it needs to `.claude-plugin/types/`, the command
 `npx -y -p typescript@5.9.3 tsc -p . --noEmit` type-checks the module.
 
 CI (`.github/workflows/test.yml`) runs on every push and pull request to
-`main`. On Linux it installs Claude Code 2.1.296 and runs validate, the
+`main`. On Linux it installs Claude Code 2.1.339 and runs validate, the
 module tests, the engine suite and shellcheck, and a second Linux job runs
 validate and the module tests on the current Claude Code release (npm's
 `latest`); on macOS and on Windows under Git Bash it runs the engine suite.

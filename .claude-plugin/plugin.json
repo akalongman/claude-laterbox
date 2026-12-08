@@ -6,6 +6,7 @@
   "author": { "name": "Avtandil Kikabidze", "url": "https://github.com/akalongman" },
   "repository": "https://github.com/akalongman/claude-laterbox",
   "license": "MIT",
+  "engines": { "claude-code": ">=2.1.339" },
   "types": "./types/index.d.ts",
   "userConfig": {
     "rewrite": {

@@ -146,10 +146,21 @@ export function closedOf(action: 'done' | 'drop', notes: ReadonlyArray<ListedNot
     return notes.map((note) => `later: ${verb} -> [${note.id}] ${clipText(note.text)}`).join('\n');
 }
 
+// The engine's answer to an `add` in its two parts: its first line, and what follows it, the park notice, '' when
+// there is none. A stored note is one line, so the first line's end is the note's.
+export function parkedLines(engineAnswer: string): { readonly line: string; readonly notice: string } {
+    const end = engineAnswer.indexOf('\n');
+    return end === -1
+        ? { line: engineAnswer, notice: '' }
+        : { line: engineAnswer.slice(0, end), notice: engineAnswer.slice(end + 1) };
+}
+
 // A park's answer (5.2): the engine's `later: parked -> <note>` with the note cut; any other line as the engine
-// wrote it.
-export function parkedOf(engineLine: string): string {
-    return engineLine.startsWith(PARKED_PREFIX)
-        ? `${PARKED_PREFIX}${clipText(engineLine.slice(PARKED_PREFIX.length))}`
-        : engineLine;
+// wrote it. The park notice follows whole, on its own line.
+export function parkedOf(engineAnswer: string): string {
+    const { line, notice } = parkedLines(engineAnswer);
+    const cut = line.startsWith(PARKED_PREFIX)
+        ? `${PARKED_PREFIX}${clipText(line.slice(PARKED_PREFIX.length))}`
+        : line;
+    return notice === '' ? cut : `${cut}\n${notice}`;
 }

@@ -17,6 +17,8 @@ unset CLAUDE_PLUGIN_DATA CLAUDE_PLUGIN_OPTION_TERMINAL CLAUDE_PLUGIN_OPTION_FILE
 unset LATER_NO_FLOCK
 # The standard input cases set LATER_INPUT themselves, on their own runs.
 unset LATER_INPUT
+# The park notice cases name the session's project themselves.
+unset LATER_SESSION_DIR
 ENGINE="$HERE/../scripts/later.sh"
 # The PATH of every engine run, front-end runs included. CI narrows it to the
 # system folders, so the engine cannot lean on a tool the user installed.
@@ -578,6 +580,40 @@ for text in "${STDIN_TEXTS[@]}" 'fix (the) export'; do
     assert_eq "$(lt_in "$sx" "$text" done --if 1 2>&1)" "later: done -> $text" "stdin --if: $text is matched byte for byte"
 done
 assert_eq "$(grep -c '^- \[x\]' "$sx/$Q")" "8" "stdin --if: each text closed its own note"
+
+# --- the park notice --------------------------------------------------
+# With LATER_SESSION_DIR, the folder of the session's project as the hooks
+# module passes it, add prints a second line when the note went to another
+# queue file than that folder's. The note is parked either way.
+
+# The second line for a note parked in <dir>'s own queue file while the
+# session's project is labelled <label>.
+notice_of() { # dir label
+    printf "later: this note is in %s/%s, not in the queue of this session's project (%s)\n" "$(cd "$1" && pwd -P)" "$Q" "$2"
+}
+
+pn="$(mk_repo)"
+mkdir -p "$pn/app"
+pn_other="$(mk_tmpdir)"
+pn_label="$(basename "$pn")"
+assert_eq "$(LATER_SESSION_DIR="$pn" lt "$pn" add in the project 2>&1)" "later: parked -> in the project" "notice: the session's own folder prints one line"
+assert_eq "$(LATER_SESSION_DIR="$pn" lt "$pn/app" add in a subfolder 2>&1)" "later: parked -> in a subfolder" "notice: a subfolder of the same repository prints one line"
+assert_eq "$(LATER_SESSION_DIR="$pn/app" lt "$pn" add from above 2>&1)" "later: parked -> from above" "notice: a session started in a subfolder shares the repository's queue"
+out="$(LATER_SESSION_DIR="$pn" lt "$pn_other" add went astray 2>&1)"
+assert_eq "$out" "later: parked -> went astray"$'\n'"$(notice_of "$pn_other" "$pn_label")" "notice: another folder's queue prints the second line"
+assert_eq "$(sed -n '$p' "$pn_other/$Q")" "- [ ] went astray (2026-10-04 14:05)" "notice: the note is parked where the run was"
+assert_eq "$(grep -c 'went astray' "$pn/$Q")" "0" "notice: the project's queue does not get the note"
+out="$(LATER_SESSION_DIR="$pn" lt_in "$pn_other" 'astray on stdin' add 2>&1)"
+assert_eq "$out" "later: parked -> astray on stdin"$'\n'"$(notice_of "$pn_other" "$pn_label")" "notice: a note from standard input gets the second line too"
+assert_eq "$(LATER_SESSION_DIR="$pn_other/gone" lt "$pn" add no such folder 2>&1)" "later: parked -> no such folder" "notice: a folder that does not exist prints one line"
+assert_eq "$(LATER_SESSION_DIR='' lt "$pn_other" add empty name 2>&1)" "later: parked -> empty name" "notice: an empty variable prints one line"
+assert_eq "$(LATER_SESSION_DIR="$pn" lt "$pn_other" add '   ' 2>&1)" "later: nothing to park (empty note)" "notice: an empty note prints no second line"
+git -C "$pn" worktree add -q -b feat/pn "$pn/.worktrees/feat-pn" >/dev/null 2>&1
+assert_eq "$(LATER_SESSION_DIR="$pn" lt "$pn/.worktrees/feat-pn" add in a worktree 2>&1)" "later: parked -> in a worktree" "notice: a linked worktree of the project prints one line"
+# A project folder outside any repository: its label is the folder's name.
+assert_eq "$(LATER_SESSION_DIR="$pn_other" lt "$pn" add back in the repository 2>&1)" "later: parked -> back in the repository"$'\n'"$(notice_of "$pn" "$(basename "$pn_other")")" "notice: a plain project folder is labelled by its name"
+# The list and every other command ignore the variable.
+assert_eq "$(LATER_SESSION_DIR="$pn" lt "$pn_other" list | sed -n 1p)" "$(basename "$pn_other"): 3 parked" "notice: list prints no second line"
 
 # --- line ends and the byte-order mark --------------------------------
 # Spec R5.3: a queue saved with CRLF line ends, or starting with a UTF-8

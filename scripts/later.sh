@@ -555,6 +555,22 @@ append_note() {
     printf -- '- [ ] %s\n' "$line" >> "$file"
 }
 
+# The second line of an add, after a note went into <file>: printed when
+# LATER_SESSION_DIR, the folder of the session's project as the hooks module
+# passes it, has another queue file. The two are compared as queue_file
+# spells them, so a subfolder or a linked worktree of the project prints
+# nothing; a session still in that folder is told by the names alone, which
+# starts no process. Unset, empty or a folder that cannot be entered, the
+# variable prints nothing. It always returns 0: the note is parked.
+park_notice() { # file
+    local dir="${LATER_SESSION_DIR:-}" own
+    [ -n "$dir" ] || return 0
+    [ "$dir" != "$PWD" ] || return 0
+    own=$(queue_file "$dir") || return 0
+    [ "$own" != "$1" ] || return 0
+    echo "later: this note is in $1, not in the queue of this session's project ($(queue_label "$own"))"
+}
+
 cmd_add() {
     local note file
     if [ "${LATER_INPUT:-}" = stdin ]; then
@@ -574,6 +590,7 @@ cmd_add() {
     # Without a readable clock the note is parked undated rather than lost.
     with_lock "$file" append_note "$file" "$note${NOW_STAMP:+ ($NOW_STAMP)}" || return 1
     echo "later: parked -> $note"
+    park_notice "$file"
 }
 
 cmd_list() {

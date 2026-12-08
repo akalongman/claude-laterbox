@@ -55,7 +55,18 @@ type World = {
     readonly exists?: (path: string) => Promise<boolean | 'deny'>; // answers `$.fs.exists` in place of files
     readonly stat?: (path: string) => FileTimes | 'deny'; // answers `$.fs.stat`; 'deny' refuses it
     readonly cwd?: () => string; // the folder `$.session.cwd()` answers
+    // The project folder `$.process.hookEnv()` names; 'deny' refuses the call, 'absent' answers without the name.
+    readonly projectDir?: string;
 };
+
+// What `$.process.hookEnv()` answers beside the project folder: the names a command hook gets.
+const HOOK_NAMES = {
+    CLAUDECODE: '1',
+    CLAUDE_CODE_SESSION_ID: '0b6f7c1e-5a52-4f0e-9d3b-2f1c8a7e4d10',
+    CLAUDE_PID: '4242',
+    CLAUDE_PLUGIN_DATA: '/home/u/.claude/plugins/data/laterbox',
+    CLAUDE_PLUGIN_ROOT: '/home/u/.claude/plugins/cache/laterbox',
+} as const;
 
 // What `$.fs.stat` answers for a file, beside its kind.
 type FileTimes = { readonly mtimeMs: number; readonly size: number };
@@ -146,8 +157,8 @@ function drivePathOf(path: string): string {
 // tests raise has a bottom. Defaults: both registrations succeed, the engine answers as engineReply does (ROWS for
 // `rows`, LISTING for `list`, and it parks or closes by whatever text arrives on standard input), the transcript is
 // empty, the completion answers CLEAN, the fork has nothing to fork, the pane is placed, no pane is open, the draft
-// is empty, a fill succeeds, no variable is set, no file exists (a stat is refused) and the session runs in
-// SESSION.cwd.
+// is empty, a fill succeeds, no variable is set, no file exists (a stat is refused), the session runs in
+// SESSION.cwd and the hook environment names that folder as the project's.
 function stage(on: On, world: World = {}): Stage {
     const clock = mock.clock(on);
     const recorded: Stage = {
@@ -211,6 +222,14 @@ function stage(on: On, world: World = {}): Stage {
         }
         const reply = engine ?? engineReply(world, e.argv.slice(1), e.init?.stdin ?? '');
         return { value: { ...reply, isStdoutTruncated: false, isStderrTruncated: false } };
+    });
+    on('process.hookEnv', () => {
+        const { projectDir = SESSION.cwd } = world;
+        if (projectDir === 'deny') {
+            return { deny: 'refused by the test' };
+        }
+        const names = projectDir === 'absent' ? HOOK_NAMES : { ...HOOK_NAMES, CLAUDE_PROJECT_DIR: projectDir };
+        return { value: names };
     });
     on('session.messages', () =>
         world.messages === 'deny' ? { deny: 'no transcript' } : { value: [...(world.messages ?? [])] },
@@ -933,6 +952,15 @@ for (const surface of SURFACES) {
             expect(await ui.find({ type: 'Input' })).toBeUndefined();
             expect(await buttonKeys(ui)).toContain('add');
             expect(rowsReads(world)).toBe(2);
+        });
+
+        // The pane's header names the queue it shows, so its status is the park line alone: a text is found whole.
+        test("the pane's add shows the park line without the notice", async ($, on) => {
+            stage(on, { add: addsAstray });
+            const ui = await openPane($, surface);
+            await ui.press({ key: 'add' });
+            await ui.input({ key: 'new-note', text: TYPED });
+            expect(await shows(ui, `later: parked -> ${CLEAN} (typed: ${TYPED})`)).toBe(true);
         });
 
         // A canary, not a behaviour: the test kit (2.1.296 to 2.1.327) refuses laterbox's own $.ui.focus before any
@@ -1674,6 +1702,92 @@ test('an add answers with the parked note cut', async ($, on) => {
     expect(added).toEqual({ result: `later: parked -> ${note.slice(0, 97)}...` });
     expect(engineRuns(world)).toEqual([{ args: ['add'], stdin: note }]);
     expect(world.inits[0]?.env?.['LATER_INPUT']).toBe('stdin');
+});
+
+// The engine's second line of an `add` whose note went to another queue file than the project's.
+const NOTICE =
+    "later: this note is in /home/u/notes/LATER.local.md, not in the queue of this session's project (app)";
+
+// An engine whose `add` prints the notice after its line.
+function addsAstray(stored: string): EngineReply {
+    return { exitCode: 0, stdout: `later: parked -> ${stored}\n${NOTICE}\n`, stderr: '' };
+}
+
+test("the tool's add run is told the folder of the session's project", async ($, on) => {
+    const world = stage(on, { projectDir: '/home/u/projects/org/billing' });
+    await $.session.start(SESSION);
+    await $.tool.call({ tool: QUEUE_TOOL, action: 'add', note: CHECK });
+    expect(world.inits[0]?.env).toEqual({
+        CLAUDE_PLUGIN_OPTION_FILE: 'LATER.local.md',
+        LATER_INPUT: 'stdin',
+        LATER_SESSION_DIR: '/home/u/projects/org/billing',
+    });
+});
+
+test("a typed note's add run is told the folder of the session's project", OFF, async ($, on) => {
+    const world = stage(on, { projectDir: '/home/u/projects/org/billing' });
+    await $.session.start(SESSION);
+    await $.command.run({ command: 'later', args: TYPED, ...AT_PROMPT });
+    expect(world.inits[0]?.env).toEqual({
+        CLAUDE_PLUGIN_OPTION_FILE: 'LATER.local.md',
+        LATER_INPUT: 'stdin',
+        LATER_SESSION_DIR: '/home/u/projects/org/billing',
+    });
+});
+
+// Without a folder to name the engine is told none, and the note is parked as before.
+for (const [projectDir, what] of [
+    ['deny', 'a refused hook environment'],
+    ['absent', 'a hook environment without the project folder'],
+    ['', 'an empty project folder'],
+] as const) {
+    test(`${what} passes no folder and the note is parked`, async ($, on) => {
+        const world = stage(on, { projectDir });
+        await $.session.start(SESSION);
+        const added = await $.tool.call({ tool: QUEUE_TOOL, action: 'add', note: CHECK });
+        expect(added).toEqual({ result: `later: parked -> ${CHECK}` });
+        expect(world.inits[0]?.env).toEqual({ CLAUDE_PLUGIN_OPTION_FILE: 'LATER.local.md', LATER_INPUT: 'stdin' });
+    });
+}
+
+test('runs other than an add are not told the folder', async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    await $.tool.call({ tool: QUEUE_TOOL, action: 'list' });
+    await $.tool.call({ tool: QUEUE_TOOL, action: 'done', ids: [ID(CHECK)] });
+    expect(engineCalls(world)).toEqual([['rows'], ['rows'], ['done', '--if-each']]);
+    expect(world.inits.map((init) => init?.env !== undefined && 'LATER_SESSION_DIR' in init.env)).toEqual([
+        false,
+        false,
+        false,
+    ]);
+});
+
+test("the tool's add answer keeps the notice after the cut note", async ($, on) => {
+    const note = `${AT_FILE} ${'y'.repeat(134)}`;
+    stage(on, { add: addsAstray });
+    await $.session.start(SESSION);
+    const added = await $.tool.call({ tool: QUEUE_TOOL, action: 'add', note });
+    expect(added).toEqual({ result: `later: parked -> ${note.slice(0, 97)}...\n${NOTICE}` });
+});
+
+test('a typed note prints the notice on a line of its own, after the typed text', async ($, on) => {
+    stage(on, { add: addsAstray });
+    await $.session.start(SESSION);
+    const result = await $.command.run({ command: 'later', args: TYPED, ...AT_PROMPT });
+    expect(result.text).toBe(`later: parked -> ${CLEAN} (typed: ${TYPED})\n${NOTICE}`);
+});
+
+// A failure nothing in the hook expects: the host's answer to a run lacks its standard output, which the hook reads
+// as text. The model gets a refusal in the tool's own words, and the debug log what was thrown.
+test('a queue tool hook that throws answers a refusal', async ($, on) => {
+    // @ts-expect-error the engine's reply lacks `stdout` on purpose
+    const world = stage(on, { engine: { exitCode: 0, stderr: '' } });
+    await $.session.start(SESSION);
+    const added = await $.tool.call({ tool: QUEUE_TOOL, action: 'add', note: CHECK });
+    expect(Object.keys(added)).toEqual(['deny']);
+    expect('deny' in added ? added.deny : '').toStartWith('later: the queue tool failed (');
+    expect(world.debugLines.filter((line) => line.startsWith('later: the queue tool failed: '))).toHaveLength(1);
 });
 
 test('an add over the limit is refused without a run', async ($, on) => {

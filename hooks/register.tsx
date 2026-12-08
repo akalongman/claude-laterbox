@@ -25,6 +25,7 @@ import {
     closeRecords,
     listedNotes,
     listingOf,
+    parkedLines,
     parkedOf,
     resolveIds,
     shownOf,
@@ -62,9 +63,10 @@ type EngineOutcome = { readonly ok: true; readonly stdout: string } | { readonly
 // What putting a note into the prompt box came to: taken, or why not.
 type Filled = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-// What parking one note came to: the line the command prints, and on success the text that was stored.
+// What parking one note came to: the line the command prints, and on success the text that was stored and the
+// engine's park notice, '' when the note went to the queue of the session's project.
 type Parked =
-    | { readonly ok: true; readonly line: string; readonly stored: string }
+    | { readonly ok: true; readonly line: string; readonly notice: string; readonly stored: string }
     | { readonly ok: false; readonly line: string };
 
 // What the module knows of this session, in one object `register` creates: the queue file setting and the launcher
@@ -118,8 +120,9 @@ const NO_TIMER: Timer = { cancel: () => undefined };
 // Whether the pane draws an `Input` on each surface. The declared tables check it one way: `true` only where the
 // surface's table declares an `Input`, so `hasInput` narrows soundly; `false` is allowed on any surface and only
 // leaves out `add`. The table `$.ui.resolve` hands out at run time holds every element name (an omitted one draws a
-// fragment), so it cannot be asked. Mobile stays `false` on every host: the floor's (2.1.296) mobile table has no
-// `Input`, and where a later Claude Code's has one, a mobile app that did not ask to draw it gets an empty Box.
+// fragment), so it cannot be asked. Mobile stays `false` on every host: the mobile table of 2.1.296, the floor when
+// this was written, has no `Input`, and where a later Claude Code's has one, a mobile app that did not ask to draw it
+// gets an empty Box.
 const TAKES_INPUT: { readonly [S in RenderSurface]: 'Input' extends keyof Elements[S] ? boolean : false } = {
     terminal: true,
     desktop: true,
@@ -342,16 +345,30 @@ function reasonOf(stderr: string, fallback: string): string {
 // guard text of a `done` or `drop`), goes on standard input with `LATER_INPUT=stdin`, never as an argument, on every
 // platform (spec 1.8): Git for Windows' runtime rewrites the arguments a Windows program passes to bash, replacing
 // `@README.md` with that file's contents and globbing words such as `*.md` or `(the)`. A run without user text
-// gets neither.
-function engineInit(queueFile: string, input: string | undefined): ProcessRunInit {
+// gets neither. `sessionDir`, the folder of the session's project, goes in as `LATER_SESSION_DIR` when it is known:
+// the engine's `add` says so when the note went to another queue than that folder's.
+function engineInit(queueFile: string, input: string | undefined, sessionDir: string | undefined): ProcessRunInit {
+    const told: Readonly<Record<string, string>> = sessionDir === undefined ? {} : { LATER_SESSION_DIR: sessionDir };
     if (input === undefined) {
-        return { timeoutMs: ENGINE_TIMEOUT_MS, env: { CLAUDE_PLUGIN_OPTION_FILE: queueFile } };
+        return { timeoutMs: ENGINE_TIMEOUT_MS, env: { CLAUDE_PLUGIN_OPTION_FILE: queueFile, ...told } };
     }
     return {
         timeoutMs: ENGINE_TIMEOUT_MS,
-        env: { CLAUDE_PLUGIN_OPTION_FILE: queueFile, LATER_INPUT: 'stdin' },
+        env: { CLAUDE_PLUGIN_OPTION_FILE: queueFile, LATER_INPUT: 'stdin', ...told },
         stdin: input,
     };
+}
+
+// The folder of the session's project as the host names it for a command hook, `CLAUDE_PROJECT_DIR`: where the
+// session started, whatever folder it has moved to since. Undefined when the call is refused or fails, or answers
+// without the name; the engine is then told no folder and answers as it always did.
+async function projectDirOf($: EngineInterface): Promise<string | undefined> {
+    try {
+        const { CLAUDE_PROJECT_DIR: dir } = await $.process.hookEnv();
+        return dir === undefined || dir === '' ? undefined : dir;
+    } catch {
+        return undefined;
+    }
 }
 
 // The variables the bash search reads (spec 1.6), each named by a literal: the directory reads the names a module
@@ -421,7 +438,8 @@ function engineArgv(
 // starts nothing and gives the 4.1 reason. A text that holds a NUL starts nothing either: the engine reads its input
 // up to the first NUL, so the note would be stored cut short, or a close guarded by the first part of its text alone
 // (spec 1.8). A non-zero exit and a rejection (cannot start, timeout) both become a failed run, as failedRun reports
-// it. The standard output comes back exactly as the engine printed it.
+// it. The standard output comes back exactly as the engine printed it. An `add` run alone is told the folder of the
+// session's project.
 async function runEngineRaw(
     $: EngineInterface,
     context: EngineContext,
@@ -436,9 +454,10 @@ async function runEngineRaw(
         return { ok: false, reason: NUL_REASON };
     }
     const argv = engineArgv(launcher, $.plugin.root, args);
+    const sessionDir = args[0] === 'add' ? await projectDirOf($) : undefined;
     let failure: RunFailure;
     try {
-        const result = await $.process.run(argv, engineInit(context.queueFile, input));
+        const result = await $.process.run(argv, engineInit(context.queueFile, input, sessionDir));
         if (result.exitCode === 0) {
             return { ok: true, stdout: result.stdout };
         }
@@ -631,9 +650,11 @@ function memoAfterRead(look: QueueLook, queue: Queue): GateMemo {
 
 // Parks a typed note: the rewrite, then `add`, the note on standard input. The line is what the command prints: the
 // engine's line, followed by ` (typed: <typed>)` when the rewrite changed the text, or the failure template, which
-// keeps the typed text on screen. The pane's add shows the same line. With no bash found (spec 4.1) nothing can
-// store the note, so it is refused before the rewrite, which would be a model call, or a wait of up to 40 seconds
-// in fork mode, for nothing. A typed text that holds a NUL is refused there too, in every rewrite mode (spec 1.8).
+// keeps the typed text on screen. The pane's add shows the same line. The engine's park notice, when it printed
+// one, is kept beside the line: the command prints it under the line and the pane, whose header names the queue it
+// shows, leaves it out. With no bash found (spec 4.1) nothing can store the note, so it is refused before the
+// rewrite, which would be a model call, or a wait of up to 40 seconds in fork mode, for nothing. A typed text that
+// holds a NUL is refused there too, in every rewrite mode (spec 1.8).
 async function park($: EngineInterface, mode: RewriteMode, context: EngineContext, typed: string): Promise<Parked> {
     if ((await context.launcher).kind === 'missing') {
         return { ok: false, line: notParkedLine(NO_BASH_REASON, typed) };
@@ -646,8 +667,9 @@ async function park($: EngineInterface, mode: RewriteMode, context: EngineContex
     if (!added.ok) {
         return { ok: false, line: notParkedLine(added.reason, typed) };
     }
+    const { line, notice } = parkedLines(added.stdout);
     const suffix = stored === typed ? '' : ` (typed: ${typed})`;
-    return { ok: true, line: `${added.stdout}${suffix}`, stored };
+    return { ok: true, line: `${line}${suffix}`, notice, stored };
 }
 
 // The failure template of a typed note that was not stored, with the reason and the typed text.
@@ -1153,7 +1175,11 @@ export const register: Register = (on, options) => {
             return session.isInteractive ? openPane($, session) : listQueue($, session);
         }
         const parked = await park($, mode, session, typed);
-        return parked.ok ? { text: parked.line, context: [parkedNote(parked.stored)] } : { text: parked.line };
+        if (!parked.ok) {
+            return { text: parked.line };
+        }
+        const text = parked.notice === '' ? parked.line : `${parked.line}\n${parked.notice}`;
+        return { text, context: [parkedNote(parked.stored)] };
     });
 
     // The queue tool (spec R2 to R6). Its own arguments are checked first, and an invalid call is refused without a
@@ -1161,7 +1187,8 @@ export const register: Register = (on, options) => {
     // `done` or `drop` sends the engine only each named note's number and whole text from a fresh `rows` reading, never
     // what the model typed, so the engine still compares whole texts under its lock. The module writes the result,
     // and any failure reaches the model as a refusal. The tool is the module's own: a call no hook answers fails, so
-    // next is never called. The module answers no `tool.check` for it (0.3.0 R3.5).
+    // next is never called, and a hook that throws or outruns its time answers a refusal from its failure handler,
+    // with what failed in the debug log. The module answers no `tool.check` for it (0.3.0 R3.5).
     on('tool.call', { tool: 'mcp__laterbox__queue' }, async ($, e) => {
         const parsed = parseToolInput(e);
         if (!parsed.ok) {
@@ -1169,6 +1196,10 @@ export const register: Register = (on, options) => {
         }
         const served = await serveTool($, session, parsed.request);
         return served.ok ? { result: served.stdout } : { deny: `later: ${served.reason}` };
+    }).catch(($, _e, next) => {
+        const message = next.error.message ?? next.error.kind;
+        debugLog($, `later: the queue tool failed: ${message}`);
+        return { deny: `later: the queue tool failed (${message})` };
     });
 
     on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, session, mode));
