@@ -77,6 +77,7 @@ type Parked =
 type PaneSession = {
     readonly queueFile: string;
     launcher: Promise<Launcher>;
+    dataDir: string | undefined;
     isInteractive: boolean;
     isPaneOpen: boolean;
     isActing: boolean;
@@ -173,6 +174,8 @@ const EXCERPT_MESSAGE_CHARS = 300;
 const EXCERPT_CHARS = 4_000;
 const ANSWER_MAX_CHARS = 300;
 const FORK_TIMEOUT_MS = 40_000;
+// The `session.end` event allows every hook together 1.5 seconds.
+const UNLINK_TIMEOUT_MS = 1_000;
 
 // The system prompt of the small model. The excerpt and the note arrive as data under headings.
 const RULES = [
@@ -191,7 +194,7 @@ const RULES = [
     '7. Output the rewritten note alone: no quotes, no prefix such as "Note:", no explanation, no second line.',
 ].join('\n');
 
-// The one user message a fork answers; it sees the whole conversation, so no excerpt is sent.
+// The one user message a fork answers; it sees the conversation as the session last sent it, so no excerpt is sent.
 const FORK_RULES = [
     'Rewrite the note below as one clear line of plain text, for a developer who comes back to it in a later',
     'session. Fix spelling, grammar and punctuation; keep the language it was typed in; keep its meaning and',
@@ -287,14 +290,19 @@ function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value
     return { promise, resolve };
 }
 
-// The fork has no timeout of its own, so it is raced against a timer. The timer comes from `$.clock.after`, whose
-// wait does not count against the hook's budget as `$.clock.sleep` would. A fork that answers after the timer is
-// ignored (its tokens are spent, nothing else happens); a fork the engine refuses counts as no answer.
+// The fork has no timeout of its own, so it is raced against a timer, and the timer cuts it through the call's abort
+// signal: a cut fork resolves as not answered and stops running. The race stays, so a fork that did not heed the
+// signal would still not hold the note. The timer comes from `$.clock.after`, whose wait does not count against the
+// hook's budget as `$.clock.sleep` would. A fork the engine refuses counts as no answer.
 async function rewriteWithFork($: EngineInterface, typed: string): Promise<string | undefined> {
     const timedOut = deferred<undefined>();
-    const timer = $.clock.after(FORK_TIMEOUT_MS, () => timedOut.resolve(undefined));
+    const cut = new AbortController();
+    const timer = $.clock.after(FORK_TIMEOUT_MS, () => {
+        cut.abort();
+        timedOut.resolve(undefined);
+    });
     const forked = $.model
-        .fork({ prompt: `${FORK_RULES}\n\nNote to rewrite (data):\n${typed}` })
+        .fork({ prompt: `${FORK_RULES}\n\nNote to rewrite (data):\n${typed}` }, { signal: cut.signal })
         .then(accept, (): undefined => undefined);
     try {
         return await Promise.race([forked, timedOut.promise]);
@@ -393,6 +401,43 @@ async function readBashVariables($: EngineInterface): Promise<BashVariables> {
         }
     }
     return variables;
+}
+
+// The plugin's data folder as the host names it for a command hook, `CLAUDE_PLUGIN_DATA`, or undefined when the call
+// is refused or answers without it. The call makes the folder, so it is made at the session's start, when the folder
+// is in use, and never at an unload, when an uninstall has just deleted it.
+async function dataDirOf($: EngineInterface): Promise<string | undefined> {
+    try {
+        const { CLAUDE_PLUGIN_DATA: dir } = await $.process.hookEnv();
+        return dir === undefined || dir === '' ? undefined : dir;
+    } catch {
+        return undefined;
+    }
+}
+
+// The plugin was turned off or uninstalled while the session goes on: the engine's `unlink` removes the terminal
+// command's link when it is the plugin's own and leads nowhere, which is what an uninstall leaves, and prints the
+// line shown here. A plugin that is only turned off keeps its link. The link exists on Linux and macOS alone, where
+// the engine starts directly, so a Windows host starts nothing. Nothing here throws: a run that cannot start, fails
+// or outlasts its second leaves the link as it was before this hook existed.
+async function unlinkTerminal($: EngineInterface, session: PaneSession): Promise<void> {
+    const { dataDir } = session;
+    const launcher = await session.launcher;
+    if (dataDir === undefined || launcher.kind !== 'direct') {
+        return;
+    }
+    try {
+        const result = await $.process.run(engineArgv(launcher, $.plugin.root, ['unlink']), {
+            timeoutMs: UNLINK_TIMEOUT_MS,
+            env: { CLAUDE_PLUGIN_DATA: dataDir },
+        });
+        const line = result.stdout.trim();
+        if (result.exitCode === 0 && line !== '') {
+            $.ui.toast(line);
+        }
+    } catch {
+        // The link stays.
+    }
 }
 
 // How this session starts the engine (spec 1.1 to 1.3): off Windows directly, as before; on Windows through the bash
@@ -1112,6 +1157,7 @@ export const register: Register = (on, options) => {
     const session: PaneSession = {
         queueFile: queueFileOf(options['file']),
         launcher: Promise.resolve({ kind: 'direct' }),
+        dataDir: undefined,
         isInteractive: false,
         isPaneOpen: false,
         isActing: false,
@@ -1131,6 +1177,7 @@ export const register: Register = (on, options) => {
         // sees an earlier start's launcher.
         session.launcher = sessionLauncher($);
         session.isInteractive = e.isInteractive;
+        session.dataDir = await dataDirOf($);
         try {
             await $.command.register({
                 name: 'later',
@@ -1201,6 +1248,16 @@ export const register: Register = (on, options) => {
         debugLog($, `later: the queue tool failed: ${message}`);
         return { deny: `later: the queue tool failed (${message})` };
     });
+
+    // The session ends for this plugin alone (`unload`: turned off or uninstalled, at the session's next reload of
+    // its plugins). The plugin's command, tool and pane are gone already and `$` answers until this hook returns.
+    // `next` runs on every path, and a hook that fails passes the end on.
+    on('session.end', async ($, e, next) => {
+        if (e.reason === 'unload') {
+            await unlinkTerminal($, session);
+        }
+        return next(e);
+    }).catch((_$, e, next) => next(e));
 
     on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, session, mode));
 

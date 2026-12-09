@@ -198,14 +198,16 @@ What the hooks module does, call by call:
   looks at the queue file every five seconds. `command.run` answers `/later`
   only: it parks a note or opens the pane. `tool.call` answers the tool
   `queue` only. `ui.render`, `ui.focus` and `ui.close` draw and drive its
-  own pane only.
+  own pane only. `session.end` acts on one reason alone, `unload` (the
+  plugin was turned off or uninstalled while the session goes on): it runs
+  the engine's `unlink`, described under [Uninstall](#uninstall).
 - **The one program it starts** (`process.run`): the plugin's own engine,
   `scripts/later.sh` in the plugin's install folder, whose path is built
   from that folder when it runs. On Linux and macOS it starts the script
   directly; on Windows it starts Git for Windows' `bash.exe`, the one the
   search below finds, with the script's path as its first argument. The
-  arguments are one subcommand (`add`, `list`, `rows`, `done` or `drop`)
-  and, for `done` and `drop`, either `--if` and the note's number, when the
+  arguments are one subcommand (`add`, `list`, `rows`, `done`, `drop` or
+  `unlink`) and, for `done` and `drop`, either `--if` and the note's number, when the
   pane closes one note, or `--if-each` alone, when the tool closes one or
   more. The text of a note to park, the text the pane's `done` or `drop`
   checks its note against, and the number and text of every note the
@@ -219,9 +221,12 @@ What the hooks module does, call by call:
   numbers, from standard input. An `add` run also gets
   `LATER_SESSION_DIR`, the folder of the session's project as Claude Code
   names it for a command hook (`process.hookEnv`, of which the plugin reads
-  `CLAUDE_PROJECT_DIR` alone), so the engine can say when a note went to
-  another queue. The engine runs in the session's working directory and
-  finds the queue from there. Nothing else is run.
+  `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_DATA` alone), so the engine can
+  say when a note went to another queue. The `unlink` run gets
+  `CLAUDE_PLUGIN_DATA`, the plugin's data folder as read at the session's
+  start, and nothing else, with a one-second timeout; it is not started on
+  Windows. The engine runs in the session's working directory and finds
+  the queue from there. Nothing else is run.
 - **What it reads.** The conversation's newest messages
   (`session.messages`), only to build the rewrite's excerpt for the model
   call below; and its own pane state (the queue as listed, the selected
@@ -333,10 +338,12 @@ The rewrite is the only model call the plugin makes itself. Only
   a small model. The excerpt is the newest messages that carry text, at most
   12, each cut to 300 characters, at most 4,000 characters in all. It costs a
   few thousand tokens and one to three seconds per note.
-- `fork`: the session's own model reads the whole conversation and the typed
-  note. The rewrite sees everything, at roughly the conversation's size in
+- `fork`: the session's own model reads the typed note after the
+  conversation as the session last sent it to the model, which after a
+  compaction is its summary. It costs roughly the conversation's size in
   cache-read tokens (about 200,000 on a long session) and 4 to 20 seconds per
-  note, bounded at 40 seconds, after which `haiku` is tried.
+  note. At 40 seconds the request is cut. Whenever this call gives no usable
+  answer, the note and the excerpt go to the small model as under `haiku`.
 - `off`: nothing is sent; the typed text is stored unchanged.
 
 Both model calls go through Claude Code's own model access. Beyond them,
@@ -364,6 +371,8 @@ network access.
   at a terminal session start on Linux and macOS, creating `~/.local/bin`
   when it is missing. It lives outside the plugin folder. The hook never replaces a file it did not make, and setting
   `laterbox.terminal` to `off` removes the link at the next session start.
+  An uninstall that an open session notices removes it too (see
+  [Uninstall](#uninstall)).
 - **The state folder `~/.cache/later/`** (`$XDG_CACHE_HOME/later/` when that
   is set). Per queue, under a SHA-1 of the queue's path: when the
   session-start line last showed it and last listed the oldest notes, and the
@@ -439,12 +448,21 @@ A team install comes out the way it went in: run
 `claude plugin uninstall laterbox@akalongman --scope project` inside the
 repository and commit the `.claude/settings.json` it changes.
 
-Uninstalling deletes the plugin's data folder. What stays behind:
+Uninstalling deletes the plugin's data folder, which leaves the link
+`~/.local/bin/later` leading nowhere. A session that is open and reloads
+its plugins after the uninstall (`/reload-plugins`) removes that link and
+says so: the plugin's last act there is to run the engine's `unlink`, which
+removes the link only when the plugin made it and it leads nowhere. A plugin
+that is only turned off keeps its link, and the terminal command keeps
+working.
 
-- `~/.local/bin/later`, now a dangling link that shells skip ("command not
-  found"); `rm ~/.local/bin/later` removes it. To leave no link, set
-  `laterbox.terminal` to `off` and start a terminal session before
-  uninstalling.
+What stays behind:
+
+- `~/.local/bin/later`, when no open session reloaded its plugins after the
+  uninstall, as after an uninstall typed in a terminal: a dangling link that
+  shells skip ("command not found"); `rm ~/.local/bin/later` removes it. To
+  leave no link either way, set `laterbox.terminal` to `off` and start a
+  terminal session before uninstalling.
 - The state folders:
   `rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/later" "${XDG_STATE_HOME:-$HOME/.local/state}/later"`
   removes them.

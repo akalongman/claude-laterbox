@@ -21,6 +21,9 @@
 #   session-start    SessionStart hook entry point: a user-visible count line,
 #                    plus the oldest notes once per LATER_DIGEST_DAYS, and
 #                    the terminal command kept linked in ~/.local/bin
+#   unlink           remove the terminal command's link once it is the
+#                    plugin's own and leads nowhere, as after an uninstall;
+#                    the module runs it when the plugin is unloaded
 #
 # LATER_INPUT=stdin moves the user's text from the arguments to standard
 # input, read whole and byte for byte: add takes no argument and parks the
@@ -1115,6 +1118,36 @@ terminal_link() {
     return 0
 }
 
+# The unload step: removes ~/.local/bin/later when it is the plugin's own
+# link and leads nowhere, and says so. An uninstall deletes the data folder
+# with the data link in it, so the user link then leads nowhere; a plugin
+# that is only turned off keeps both, its link still leads to the front-end,
+# and it stays. The data folder may be gone, so is_own_link's comparison of
+# the link's folder with <data>/bin cannot be made: the link is own when its
+# text is <D>/bin/later, <D> having the data folder's name and lying in the
+# folder the data folder lies in. Those two folders are compared with -ef,
+# so a text reaching the place through another path counts; a relative text
+# is read against the link's folder. Nothing here makes the data folder.
+# Any failed command ends it silently; it always returns 0.
+cmd_unlink() {
+    [ -n "${CLAUDE_PLUGIN_DATA:-}" ] || return 0
+    case ${OSTYPE:-} in linux*|darwin*) ;; *) return 0 ;; esac
+    local user="$HOME/.local/bin/later" data=${CLAUDE_PLUGIN_DATA%/} text bin own
+    [ -L "$user" ] || return 0
+    [ ! -e "$user" ] || return 0
+    text=$(readlink "$user") || return 0
+    [ "${text##*/}" = later ] || return 0
+    bin=${text%/*}
+    case $bin in /*) ;; *) bin="${user%/*}/$bin" ;; esac
+    [ "${bin##*/}" = bin ] || return 0
+    own=${bin%/*}
+    [ "${own##*/}" = "${data##*/}" ] || return 0
+    [ "${own%/*}" -ef "${data%/*}" ] || return 0
+    rm "$user" || return 0
+    printf '%s\n' "$NOTICE_REMOVED"
+    return 0
+}
+
 cmd_session_start() {
     local input='' cwd src agent file rows='' count sf='' l1='' l2='' l3='' shown digest floor msg='' notices bad
     # The whole input, by the read builtin: no process. read fails at the end
@@ -1194,7 +1227,7 @@ cmd_session_start() {
 }
 
 usage() {
-    echo 'usage: later.sh {add <note> | list | rows | done [--if <text>] <n>... | drop [--if <text>] <n>... | done|drop --if-each | all | session-start}'
+    echo 'usage: later.sh {add <note> | list | rows | done [--if <text>] <n>... | drop [--if <text>] <n>... | done|drop --if-each | all | session-start | unlink}'
 }
 
 # Before the dispatch, so session-start stores the setting before any of its
@@ -1213,5 +1246,7 @@ case "${1:-}" in
     # subshell. The handler writes stdout only through emit, once the
     # message is complete, so a failure leaves no display or the whole one.
     session-start) ( cmd_session_start ) 2>/dev/null; exit 0 ;;
+    # A subshell with its errors dropped, for the same reason.
+    unlink)        ( cmd_unlink ) 2>/dev/null; exit 0 ;;
     *)             usage >&2; exit 1 ;;
 esac

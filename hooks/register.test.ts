@@ -41,6 +41,7 @@ type World = {
     readonly rows?: () => string; // stdout of `later.sh rows`
     readonly closeNote?: (args: ReadonlyArray<string>, text: string) => EngineReply; // answers `done` and `drop`
     readonly add?: (note: string) => EngineReply; // answers `add`
+    readonly unlink?: EngineReply; // answers `unlink`
     readonly messages?: ReadonlyArray<SessionMessage> | 'deny';
     readonly completion?: ModelCompleteResult;
     readonly fork?: ModelForkResult | 'deny' | 'slow';
@@ -80,6 +81,8 @@ type Stage = {
     readonly inits: (ProcessRunInit | undefined)[];
     readonly completions: ModelCompleteInput[];
     readonly forks: string[];
+    readonly forkCuts: string[]; // one entry per fork whose abort signal fired while it ran
+    readonly envReads: string[]; // one entry per `$.process.hookEnv` call
     readonly opens: PaneOpenArgs[];
     readonly closes: string[];
     readonly focuses: string[];
@@ -122,6 +125,8 @@ function engineReply(world: World, args: ReadonlyArray<string>, stdin: string): 
             return ok((world.rows ?? (() => ROWS))());
         case 'list':
             return ok(LISTING);
+        case 'unlink':
+            return world.unlink ?? ok('');
         case 'done':
         case 'drop':
             return (
@@ -170,6 +175,8 @@ function stage(on: On, world: World = {}): Stage {
         inits: [],
         completions: [],
         forks: [],
+        forkCuts: [],
+        envReads: [],
         opens: [],
         closes: [],
         focuses: [],
@@ -185,6 +192,7 @@ function stage(on: On, world: World = {}): Stage {
         on('env.get', (_$, e) => (isEnvRefused(e.name) ? { deny: 'refused by the test' } : { value: env[e.name] }));
     }
     on('session.start', (_$, e) => ({ cwd: e.cwd }));
+    on('session.end', (_$, e) => ({ sessionId: e.sessionId }));
     on('command.register', (_$, e) => {
         if (world.register === 'deny') {
             return { deny: `"/${e.name}" refused: it is the user's /${e.name}` };
@@ -224,6 +232,7 @@ function stage(on: On, world: World = {}): Stage {
         return { value: { ...reply, isStdoutTruncated: false, isStderrTruncated: false } };
     });
     on('process.hookEnv', () => {
+        recorded.envReads.push('hookEnv');
         const { projectDir = SESSION.cwd } = world;
         if (projectDir === 'deny') {
             return { deny: 'refused by the test' };
@@ -238,8 +247,9 @@ function stage(on: On, world: World = {}): Stage {
         recorded.completions.push(e);
         return { value: world.completion ?? answered(CLEAN) };
     });
-    on('model.fork', async (_$, e) => {
+    on('model.fork', async (_$, e, next) => {
         recorded.forks.push(e.prompt);
+        next.signal.addEventListener('abort', () => recorded.forkCuts.push(e.prompt));
         if (world.fork === 'deny') {
             return { deny: 'fork refused by the test' };
         }
@@ -654,7 +664,7 @@ test('when the fork and the small model both fail the typed text is stored', FOR
     expect(result.text).toBe(`later: parked -> ${TYPED}`);
 });
 
-test('a fork that outlasts 40 seconds is abandoned for the small model', FORK, async ($, on) => {
+test('a fork that outlasts 40 seconds is cut and abandoned for the small model', FORK, async ($, on) => {
     const world = stage(on, { fork: 'slow' });
     await $.session.start(SESSION);
     const run = $.command.run({ command: 'later', args: TYPED, ...AT_PROMPT });
@@ -664,8 +674,10 @@ test('a fork that outlasts 40 seconds is abandoned for the small model', FORK, a
     await world.clock.advance(39_999);
     expect(world.completions).toEqual([]);
     expect(world.runs).toEqual([]);
+    expect(world.forkCuts).toEqual([]);
     await world.clock.advance(1);
     const result = await run;
+    expect(world.forkCuts).toHaveLength(1);
     expect(world.completions).toHaveLength(1);
     expect(engineRuns(world)[0]).toEqual({ args: ['add'], stdin: CLEAN });
     expect(result.text).toBe(`later: parked -> ${CLEAN} (typed: ${TYPED})`);
@@ -1889,4 +1901,70 @@ test('with no bash found the tool refuses with the plain reason', async ($, on) 
     const listed = await $.tool.call({ tool: QUEUE_TOOL, action: 'list' });
     expect(listed).toEqual({ deny: `later: ${NO_BASH_REASON}` });
     expect(world.runs).toEqual([]);
+});
+
+// The plugin turned off or uninstalled while the session goes on: the engine decides whether the terminal command's
+// link goes, told the data folder the session read at its start.
+const ENDING = { sessionId: HOOK_NAMES.CLAUDE_CODE_SESSION_ID, resume: { id: HOOK_NAMES.CLAUDE_CODE_SESSION_ID } };
+const UNLOAD = { ...ENDING, reason: 'unload' } as const;
+const REMOVED_LINE = 'later: removed the terminal command ~/.local/bin/later.';
+
+test("an unload runs the engine's unlink with the data folder read at the start", async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    const reads = world.envReads.length;
+    const result = await $.session.end(UNLOAD);
+    expect(result).toEqual({ sessionId: ENDING.sessionId });
+    expect(engineRuns(world)).toEqual([{ args: ['unlink'] }]);
+    expect(world.inits[0]).toEqual({ timeoutMs: 1_000, env: { CLAUDE_PLUGIN_DATA: HOOK_NAMES.CLAUDE_PLUGIN_DATA } });
+    // Asking again would make the folder an uninstall has just deleted.
+    expect(world.envReads).toHaveLength(reads);
+    expect(world.toasts).toEqual([]);
+});
+
+test("an unload shows the engine's line when the link was removed", async ($, on) => {
+    const world = stage(on, { unlink: { exitCode: 0, stdout: `${REMOVED_LINE}\n`, stderr: '' } });
+    await $.session.start(SESSION);
+    await $.session.end(UNLOAD);
+    expect(world.toasts).toEqual([REMOVED_LINE]);
+});
+
+test('any other end of the session leaves the link alone', async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    for (const reason of ['other', 'clear', 'logout', 'prompt_input_exit', 'resume'] as const) {
+        expect(await $.session.end({ ...ENDING, reason })).toEqual({ sessionId: ENDING.sessionId });
+    }
+    expect(world.runs).toEqual([]);
+});
+
+test('an unload whose run cannot start still passes the event on', async ($, on) => {
+    const world = stage(on, { engine: 'deny' });
+    await $.session.start(SESSION);
+    expect(await $.session.end(UNLOAD)).toEqual({ sessionId: ENDING.sessionId });
+    expect(world.runs).toHaveLength(1);
+    expect(world.toasts).toEqual([]);
+});
+
+test('an unload whose run fails shows nothing', async ($, on) => {
+    const world = stage(on, { unlink: { exitCode: 1, stdout: `${REMOVED_LINE}\n`, stderr: 'boom' } });
+    await $.session.start(SESSION);
+    expect(await $.session.end(UNLOAD)).toEqual({ sessionId: ENDING.sessionId });
+    expect(world.toasts).toEqual([]);
+});
+
+test('an unload with no data folder known runs nothing', async ($, on) => {
+    const world = stage(on, { projectDir: 'deny' });
+    await $.session.start(SESSION);
+    expect(await $.session.end(UNLOAD)).toEqual({ sessionId: ENDING.sessionId });
+    expect(world.runs).toEqual([]);
+});
+
+// The link exists on Linux and macOS alone, so a Windows host starts nothing, with bash or without.
+test('an unload on a Windows host runs nothing', async ($, on) => {
+    const world = stage(on, { env: WINDOWS, files: [GIT_BASH] });
+    await $.session.start(SESSION);
+    expect(await $.session.end(UNLOAD)).toEqual({ sessionId: ENDING.sessionId });
+    expect(world.runs).toEqual([]);
+    expect(world.toasts).toEqual([]);
 });

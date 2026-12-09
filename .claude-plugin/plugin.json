@@ -12,7 +12,7 @@
     "rewrite": {
       "type": "string",
       "title": "Note rewrite",
-      "description": "How /later cleans a note before storing it: haiku (a small model, given the last few messages), fork (the session's own model over the whole conversation; slow and costly), off (store the typed text).",
+      "description": "How /later cleans a note before storing it: haiku (a small model, given the last few messages), fork (the session's own model over the conversation as it was last sent to it; slow and costly, with haiku as its fallback), off (store the typed text).",
       "options": ["haiku", "fork", "off"],
       "default": "haiku"
     },

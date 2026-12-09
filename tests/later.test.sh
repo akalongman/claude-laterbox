@@ -1358,6 +1358,61 @@ else
     h="$(mk_home)"
     assert_eq "$(sl "$h" OSTYPE=freebsd14.0)" "" "an OSTYPE that is neither Linux's nor macOS's: nothing announced"
     assert_ok "an OSTYPE that is neither Linux's nor macOS's links nothing" untouched "$h"
+
+    # unlink: what the module runs when the plugin is unloaded. An uninstall
+    # deletes the data folder, so an own link then leads nowhere and goes; a
+    # plugin that is only turned off keeps its data folder and its link.
+    # One run for <home>, its data folder <home>/data; VAR=value words override.
+    ul() { # home [VAR=value...]
+        local h="$1"; shift
+        ( cd / && env HOME="$h" XDG_CACHE_HOME="$T_CACHE" XDG_STATE_HOME="$T_STATE" CLAUDE_PLUGIN_DATA="$h/data" \
+            TZ=UTC LATER_NOW="$NOW" PATH="$ENGINE_PATH" "$@" bash "$ENGINE" unlink )
+    }
+
+    h="$(mk_home)"; sl "$h" >/dev/null
+    ino="$(file_inode "$h/.local/bin/later")"
+    assert_eq "$(ul "$h")" "" "unlink, plugin only turned off: silent"
+    assert_eq "$(file_inode "$h/.local/bin/later")" "$ino" "unlink, plugin only turned off: the link stays"
+    rm -rf "$h/data"
+    assert_eq "$(ul "$h")" "$REMOVED" "unlink after an uninstall: the own link is removed, announced"
+    assert_fail "unlink after an uninstall: the link is gone" test -L "$h/.local/bin/later"
+    assert_fail "unlink does not make the data folder again" test -e "$h/data"
+    assert_eq "$(ul "$h")" "" "unlink with no link: silent"
+    assert_ok "unlink with no link: succeeds" ul "$h"
+
+    h="$(mk_home)"; sl "$h" >/dev/null; rm -rf "$h/data"
+    assert_eq "$(ul "$h" CLAUDE_PLUGIN_DATA="$h/data/")" "$REMOVED" "unlink: a data folder named with a trailing slash counts"
+    h="$(mk_home)"; rm -rf "$h/data"; ln -s . "$h/alias"; mkdir -p "$h/.local/bin"; ln -s "$h/alias/data/bin/later" "$h/.local/bin/later"
+    assert_eq "$(ul "$h")" "$REMOVED" "unlink: an own link written through another path is removed"
+    h="$(mk_home)"; rm -rf "$h/data"; mkdir -p "$h/.local/bin"; ln -s ../../data/bin/later "$h/.local/bin/later"
+    assert_eq "$(ul "$h")" "$REMOVED" "unlink: a relative own link is removed"
+    h="$(mk_home)"; sl "$h" >/dev/null; ln -sfn "$h/gone/scripts/later" "$h/data/bin/later"
+    assert_eq "$(ul "$h")" "$REMOVED" "unlink: an own link whose script is gone is removed"
+
+    h="$(mk_home)"; rm -rf "$h/data"; mkdir -p "$h/.local/bin"; ln -s "$h/gone/later" "$h/.local/bin/later"
+    assert_eq "$(ul "$h")" "" "unlink: a foreign link that leads nowhere is left, silently"
+    assert_eq "$(readlink "$h/.local/bin/later")" "$h/gone/later" "unlink: that foreign link is untouched"
+    h="$(mk_home)"; rm -rf "$h/data"; mkdir -p "$h/.local/bin"; ln -s "$h/other/bin/later" "$h/.local/bin/later"
+    ul "$h" >/dev/null
+    assert_ok "unlink: a link into a folder of another name is left" test -L "$h/.local/bin/later"
+    h="$(mk_home)"; rm -rf "$h/data"; mkdir -p "$h/.local/bin"; ln -s "$h/data/tools/later" "$h/.local/bin/later"
+    ul "$h" >/dev/null
+    assert_ok "unlink: a link into the data folder but not its bin folder is left" test -L "$h/.local/bin/later"
+    h="$(mk_home)"; rm -rf "$h/data"; mkdir -p "$h/.local/bin" "$h/elsewhere"; ln -s "$h/elsewhere/data/bin/later" "$h/.local/bin/later"
+    ul "$h" >/dev/null
+    assert_ok "unlink: a link into a folder of the same name elsewhere is left" test -L "$h/.local/bin/later"
+    h="$(mk_home)"; rm -rf "$h/data"; mkdir -p "$h/.local/bin"; ln -s /usr/bin/true "$h/.local/bin/later"
+    ul "$h" >/dev/null
+    assert_eq "$(readlink "$h/.local/bin/later")" "/usr/bin/true" "unlink: a foreign link that works is left"
+    h="$(mk_home)"; rm -rf "$h/data"; mkdir -p "$h/.local/bin"; printf 'mine\n' > "$h/.local/bin/later"
+    ul "$h" >/dev/null
+    assert_eq "$(cat "$h/.local/bin/later")" "mine" "unlink: a regular file is left"
+
+    h="$(mk_home)"; sl "$h" >/dev/null; rm -rf "$h/data"
+    assert_eq "$(ul "$h" CLAUDE_PLUGIN_DATA=)" "" "unlink with no data folder in the environment: silent"
+    assert_ok "unlink with no data folder in the environment: the link stays" test -L "$h/.local/bin/later"
+    assert_eq "$(ul "$h" OSTYPE=freebsd14.0)" "" "unlink on an OSTYPE that is neither Linux's nor macOS's: silent"
+    assert_ok "unlink on such an OSTYPE: the link stays" test -L "$h/.local/bin/later"
 fi
 
 # --- terminal front-end -----------------------------------------------
