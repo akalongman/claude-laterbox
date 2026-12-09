@@ -118,7 +118,6 @@ mk_repo() {
     git -C "$dir" init -q
     git -C "$dir" config user.email t@t.t
     git -C "$dir" config user.name t
-    git -C "$dir" config commit.gpgsign false   # a global gpgsign=true would hang or fail in tests
     printf 'root\n' > "$dir/README.md"
     git -C "$dir" add README.md
     git -C "$dir" commit -qm init
