@@ -449,20 +449,25 @@ A team install comes out the way it went in: run
 repository and commit the `.claude/settings.json` it changes.
 
 Uninstalling deletes the plugin's data folder, which leaves the link
-`~/.local/bin/later` leading nowhere. A session that is open and reloads
-its plugins after the uninstall (`/reload-plugins`) removes that link and
-says so: the plugin's last act there is to run the engine's `unlink`, which
-removes the link only when the plugin made it and it leads nowhere. A plugin
-that is only turned off keeps its link, and the terminal command keeps
-working.
+`~/.local/bin/later` leading nowhere. An open session that takes the
+uninstall in removes that link and says so: the session whose `/plugin`
+screen made the uninstall does it at once, another open session when it
+next reloads its plugins (`/reload-plugins`). The plugin's last act there
+is to run the engine's `unlink`, which removes the link only when the
+plugin made it and it leads nowhere. A plugin that is only turned off keeps
+its link, and the terminal command keeps working.
 
 What stays behind:
 
-- `~/.local/bin/later`, when no open session reloaded its plugins after the
-  uninstall, as after an uninstall typed in a terminal: a dangling link that
-  shells skip ("command not found"); `rm ~/.local/bin/later` removes it. To
-  leave no link either way, set `laterbox.terminal` to `off` and start a
-  terminal session before uninstalling.
+- `~/.local/bin/later`, in two cases; `rm ~/.local/bin/later` removes it.
+  After an uninstall that keeps the plugin's data (`--keep-data`, or
+  "uninstall and keep its data" on the `/plugin` screen), the link still
+  leads to the copy of the plugin that Claude Code leaves on disk, and
+  `later` may go on working until that copy is cleaned up. When no open
+  session took the uninstall in, as after one typed in a terminal, it is a
+  dangling link that shells skip ("command not found"). To leave no link
+  either way, set `laterbox.terminal` to `off` and start a terminal session
+  before uninstalling.
 - The state folders:
   `rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/later" "${XDG_STATE_HOME:-$HOME/.local/state}/later"`
   removes them.

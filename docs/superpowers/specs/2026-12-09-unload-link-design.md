@@ -43,10 +43,15 @@ link at the next session start, as before.
 
 ## Limits
 
-- A session hears `unload` when it reloads its plugins (`/reload-plugins`
-  was observed). An uninstall from a terminal reaches no open session, and
-  a session that ends is told another reason. The link then stays, as
-  today.
+- A session hears `unload` at once when its own `/plugin` screen turns the
+  plugin off or uninstalls it, and otherwise when it reloads its plugins
+  (`/reload-plugins`). An uninstall from a terminal reaches no open
+  session, and a session that ends is told another reason. The link then
+  stays, as today.
+- An uninstall that keeps the plugin's data (`--keep-data`, or the
+  `/plugin` screen's "uninstall and keep its data") looks like a turn-off
+  to the rule: the data folder stays, the link still leads to the copy of
+  the plugin left on disk, and the link stays.
 - The host does not raise `unload` when an organization's policy or a crash
   takes the plugin out.
 
@@ -81,7 +86,11 @@ link at the next session start, as before.
   home folder of its own: after a turn-off the hook's run printed nothing
   and the link stayed; after an uninstall it removed the link in 17 ms and
   the toast appeared.
-- Not checked: the `/plugin` screen of an interactive session, which a
-  headless run cannot open; 2.1.339 itself; an install from GitHub, whose
+- After the release, the `/plugin` screen of an interactive session on
+  2.1.340, with the same copy under another plugin name: a turn-off ran
+  the hook at once and the link stayed; an uninstall that kept the data
+  did the same; an uninstall that deleted the data removed the link in
+  14 ms and the toast appeared.
+- Not checked: 2.1.339 itself; an install from GitHub, whose
   script runs from the cached copy (if that copy is gone at unload, the run
   fails and the link stays, as today).
