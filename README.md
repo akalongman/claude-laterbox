@@ -1,8 +1,48 @@
 # Laterbox
 
-Laterbox is a Claude Code plugin that parks follow-up notes for a later
-session. A note goes into a checkbox queue, `LATER.local.md`, at the root of
-the project you are in, and stays there until you close or drop it:
+A Claude Code plugin that parks follow-up notes for a later session.
+`/later <note>` stores a note at once, even while a turn is running, `/later`
+alone opens a pane to work through the parked notes, and `later` reaches the
+same queue from any terminal.
+
+![A note parked with /later in a terminal session, and the pane of parked notes below it](docs/images/laterbox-pane.png)
+
+## Install
+
+From a terminal:
+
+```bash
+claude plugin marketplace add akalongman/claude-plugins
+claude plugin install laterbox@akalongman
+```
+
+or inside a session:
+
+```
+/plugin marketplace add akalongman/claude-plugins
+/plugin install laterbox@akalongman
+```
+
+For a team, run the two terminal commands with `--scope project` inside the
+repository once and commit the `.claude/settings.json` they write.
+
+Laterbox needs Claude Code 2.1.339 or later; see [Requirements](#requirements).
+
+## What you type
+
+| Where | Command | What it does |
+|---|---|---|
+| A session | `/later <note>` | Parks the note at once, even while a turn is running, after a model has cleaned its text |
+| A session | `/later` | Opens a pane to work through the parked notes |
+| A session | "what is parked", "tick off note 2", "park this for later" | The skill `laterbox:notes` lists, parks, closes and drops notes |
+| A terminal | `later`, `later <note>`, `later done <n>`, `later drop <n>`, `later all` | The same queue from any shell on Linux and macOS |
+
+At the start of a terminal session a line shows the count of parked notes.
+
+## The queue file
+
+A note goes into a checkbox queue, `LATER.local.md`, at the root of the
+project you are in, and stays there until you close or drop it:
 
 ```markdown
 # Parked notes (`/later`)
@@ -16,17 +56,6 @@ worktree, and the folder itself outside a repository. A home folder kept in
 git (a dotfiles setup) is the root for itself only: a folder below it without
 a repository of its own keeps its own queue. The queue file's name is a
 setting, `laterbox.file` (see [Settings](#settings)).
-
-What you type:
-
-| Where | Command | What it does |
-|---|---|---|
-| A session | `/later <note>` | Parks the note at once, even while a turn is running, after a model has cleaned its text |
-| A session | `/later` | Opens a pane to work through the parked notes |
-| A session | "what is parked", "tick off note 2", "park this for later" | The skill `laterbox:notes` lists, parks, closes and drops notes |
-| A terminal | `later`, `later <note>`, `later done <n>`, `later drop <n>`, `later all` | The same queue from any shell on Linux and macOS |
-
-At the start of a terminal session a line shows the count of parked notes.
 
 ## Using it
 
@@ -117,25 +146,6 @@ says so once and leaves that file as it is.
 it at login when the folder exists; elsewhere add
 `export PATH="$HOME/.local/bin:$PATH"` to the shell's startup file. The
 session-start message says once when the session's `PATH` lacks it.
-
-## Install
-
-From a terminal:
-
-```bash
-claude plugin marketplace add akalongman/claude-plugins
-claude plugin install laterbox@akalongman
-```
-
-or inside a session:
-
-```
-/plugin marketplace add akalongman/claude-plugins
-/plugin install laterbox@akalongman
-```
-
-For a team, run the two terminal commands with `--scope project` inside the
-repository once and commit the `.claude/settings.json` they write.
 
 ## Requirements
 
@@ -512,6 +522,10 @@ validate and the module tests on the current Claude Code release (npm's
 
 A change reaches installed copies only when `version` in
 `.claude-plugin/plugin.json` changes, so a release bumps it.
+
+The repository's description and topics on GitHub are kept in
+`.github/repository.json`; `.github/apply-repo-settings.sh` applies them
+(it needs `gh` with administration rights on the repository, and `jq`).
 
 ## License
 
