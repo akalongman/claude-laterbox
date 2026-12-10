@@ -1109,41 +1109,44 @@ async function drawPane(
             {isAdding ? (
                 drawInput($, e, session, mode)
             ) : (
+                // Every key is a child of this row itself, as a list where several share a condition: the host draws
+                // a `<>...</>` group as a column Box, which would stack its keys over three lines of a pane whose
+                // height counts this line as one (paneRows).
                 <Box flexDirection="row" columnGap={3}>
-                    {hasRows ? (
-                        <>
-                            <Button
-                                key="work"
-                                hotkey="w"
-                                plain
-                                label="work on it"
-                                onPress={() => actAlone(session, () => workOnSelected($, session))}
-                            />
-                            <Button
-                                key="done"
-                                hotkey="d"
-                                plain
-                                label="done"
-                                onPress={() => actAlone(session, () => closeSelected($, session, 'done'))}
-                            />
-                            <Button
-                                key="drop"
-                                hotkey="x"
-                                plain
-                                label="drop"
-                                onPress={() => actAlone(session, () => closeSelected($, session, 'drop'))}
-                            />
-                        </>
-                    ) : null}
+                    {hasRows
+                        ? [
+                              <Button
+                                  key="work"
+                                  hotkey="w"
+                                  plain
+                                  label="work on it"
+                                  onPress={() => actAlone(session, () => workOnSelected($, session))}
+                              />,
+                              <Button
+                                  key="done"
+                                  hotkey="d"
+                                  plain
+                                  label="done"
+                                  onPress={() => actAlone(session, () => closeSelected($, session, 'done'))}
+                              />,
+                              <Button
+                                  key="drop"
+                                  hotkey="x"
+                                  plain
+                                  label="drop"
+                                  onPress={() => actAlone(session, () => closeSelected($, session, 'drop'))}
+                              />,
+                          ]
+                        : null}
                     {takesInput ? (
                         <Button key="add" hotkey="a" plain label="add" onPress={() => startAdding($)} />
                     ) : null}
-                    {hasRows ? (
-                        <>
-                            <Button key="next" hotkey="j" plain label="next" onPress={() => move($, 1)} />
-                            <Button key="previous" hotkey="k" plain label="previous" onPress={() => move($, -1)} />
-                        </>
-                    ) : null}
+                    {hasRows
+                        ? [
+                              <Button key="next" hotkey="j" plain label="next" onPress={() => move($, 1)} />,
+                              <Button key="previous" hotkey="k" plain label="previous" onPress={() => move($, -1)} />,
+                          ]
+                        : null}
                     <Text dimColor>esc: close</Text>
                 </Box>
             )}

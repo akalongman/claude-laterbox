@@ -722,6 +722,18 @@ async function buttonKeys(ui: PaneUi): Promise<string[]> {
     return (await ui.findAll({ type: 'Button' })).map((button) => button.key ?? '');
 }
 
+// The keys of the Buttons an element holds as its own children, not those deeper in its tree. A child's description
+// carries its key among its props.
+function buttonKeysIn(element: { readonly children: ReadonlyArray<unknown> }): string[] {
+    return element.children.flatMap((child) => {
+        const drawn = child as { readonly type?: unknown; readonly props?: { readonly key?: unknown } } | null;
+        if (typeof drawn !== 'object' || drawn?.type !== 'Button') {
+            return [];
+        }
+        return [typeof drawn.props?.key === 'string' ? drawn.props.key : ''];
+    });
+}
+
 // A queue the stubbed engine reads, closes notes in (checking --if as later.sh does) and parks notes into. Its file is
 // at QUEUE_PATH, and every change gives it a new modification time, as a write does.
 function liveQueue(initial: ReadonlyArray<string>): {
@@ -783,6 +795,16 @@ for (const surface of SURFACES) {
             ]);
             expect(await shows(ui, 'esc: close')).toBe(true);
             expect(await ui.findAll({ type: 'Text', text: /^later: / })).toEqual([]);
+        });
+
+        // The pane's height counts the action line as one row, and the host draws a `<>...</>` group as a column
+        // Box: a group in that line stacks its keys and pushes the last of them out of the pane.
+        test('the action line is one row that holds every key itself', async ($, on) => {
+            stage(on);
+            const ui = await openPane($, surface);
+            const holders = (await ui.findAll({ type: 'Box' })).filter((box) => buttonKeysIn(box).includes('work'));
+            expect(holders.map((box) => box.props.flexDirection)).toEqual(['row']);
+            expect(holders.flatMap(buttonKeysIn)).toEqual(['work', 'done', 'drop', 'add', 'next', 'previous']);
         });
 
         test('an empty queue draws only a', async ($, on) => {
