@@ -1,0 +1,16 @@
+{
+    "description": "Laterbox: a parking lot for follow-up notes in Claude Code. /later parks a note even mid-turn, a pane works through the queue, and a terminal command reaches the same per-project file.",
+    "homepage": "",
+    "topics": [
+        "claude",
+        "claude-code",
+        "claude-code-plugin",
+        "anthropic",
+        "plugin",
+        "productivity",
+        "notes",
+        "todo",
+        "cli",
+        "developer-tools"
+    ]
+}
