@@ -512,7 +512,7 @@ LATER_TEST_ENGINE_PATH=/usr/bin:/bin:/usr/sbin:/sbin bash tests/later.test.sh
 
 Once a session has loaded the plugin from this folder, which writes the
 declarations it needs to `.claude-plugin/types/`, the command
-`npx -y -p typescript@5.9.3 tsc -p . --noEmit` type-checks the module.
+`npx -y -p typescript@7.0.2 tsc -p . --noEmit` type-checks the module.
 
 CI (`.github/workflows/test.yml`) runs on every push and pull request to
 `main`. On Linux it installs Claude Code 2.1.339 and runs validate, the
