@@ -1,15 +1,20 @@
-// What an engine run that failed means to the user (spec 4.2): the kind of failure, told by how the run failed and
-// how it was started, and the plain reason each kind gives. The hooks module hands in what the run came to, so
-// nothing here touches the engine.
+// What an engine run that failed means to the user (spec 4.2): the kind of failure, told by how the run failed, how
+// it was started and what the checks after a rejected start found, and the plain reason each kind gives. The hooks
+// module hands in what the run came to, so nothing here touches the engine.
 
-// How an engine run failed: it was rejected (it could not start, or it ran out of time), or the engine exited with
-// a code other than 0.
+// What the hooks module found after a rejected start: the session's folder ('' when it could not be read), whether
+// that folder is gone, and whether the program the run started is gone. A check that was refused or failed finds
+// nothing gone, so no kind is named on a guess.
+export type StartFacts = { readonly folder: string; readonly isFolderGone: boolean; readonly isProgramGone: boolean };
+
+// How an engine run failed: it was rejected (it could not start, or it ran out of time), with what the checks after
+// it found, or the engine exited with a code other than 0.
 export type RunFailure =
-    | { readonly kind: 'rejected'; readonly message: string }
+    | { readonly kind: 'rejected'; readonly message: string; readonly facts: StartFacts }
     | { readonly kind: 'exited'; readonly exitCode: number; readonly stderr: string };
 
 // The kinds of 4.2, and `engine`: the engine ran and named what went wrong itself.
-export type FailureKind = 'bash_gone' | 'script_missing' | 'refused' | 'timeout' | 'other' | 'engine';
+export type FailureKind = 'bash_gone' | 'script_missing' | 'folder_gone' | 'refused' | 'timeout' | 'other' | 'engine';
 
 // A rejection that says the system refused the start: an access error, or Windows' own words for one.
 const REFUSED = /\b(EACCES|EPERM)\b|access is denied/i;
@@ -21,8 +26,10 @@ const TIMED_OUT = /timed? ?out|ETIMEDOUT|still running after/i;
 const NOT_FOUND_EXIT_CODE = 127;
 
 // The kind of a failed run, checked in this order: a refused start, a run out of time, then a start that failed
-// otherwise, which under Git's bash means the bash found at session start is gone and, started directly, means the
-// script is missing; an exit of 127 means bash started and the script did not, and any other exit is the engine's.
+// otherwise, told by what the checks found: the session's folder gone (a run starts there, so every start fails),
+// else the program gone, which under Git's bash means the bash found at session start and, started directly, the
+// script, else nothing found, which is `other`. An exit of 127 means bash started and the script did not, and any
+// other exit is the engine's.
 export function failureKindOf(failure: RunFailure, launcher: 'direct' | 'bash'): FailureKind {
     if (failure.kind === 'rejected') {
         if (REFUSED.test(failure.message)) {
@@ -31,22 +38,34 @@ export function failureKindOf(failure: RunFailure, launcher: 'direct' | 'bash'):
         if (TIMED_OUT.test(failure.message)) {
             return 'timeout';
         }
-        return launcher === 'bash' ? 'bash_gone' : 'script_missing';
+        if (failure.facts.isFolderGone) {
+            return 'folder_gone';
+        }
+        if (failure.facts.isProgramGone) {
+            return launcher === 'bash' ? 'bash_gone' : 'script_missing';
+        }
+        return 'other';
     }
     return failure.exitCode === NOT_FOUND_EXIT_CODE ? 'script_missing' : 'engine';
 }
 
-// The plain reason a kind gives, with what to do; `started` is the program the run started, and `engineReason` is
-// the engine's own reason, which passes through unchanged. The failure templates put `later: ` before the reason.
+// The plain reason a kind gives, with what to do; `started` is the program the run started, `engineReason` is the
+// engine's own reason, which passes through unchanged, and `folder` is the session's folder. The failure templates
+// put `later: ` before the reason.
 export function failureReason(
     kind: FailureKind,
-    detail: { readonly started: string; readonly engineReason: string },
+    detail: { readonly started: string; readonly engineReason: string; readonly folder: string },
 ): string {
     switch (kind) {
         case 'bash_gone':
             return `the bash at ${detail.started} is gone; restart Claude Code to search again`;
         case 'script_missing':
             return "laterbox's files are incomplete; reinstall the plugin";
+        case 'folder_gone':
+            return (
+                `the session's folder ${detail.folder} no longer exists; ` +
+                'restart Claude Code in a folder that exists'
+            );
         case 'refused':
             return `the system refused to start ${detail.started}; check its permissions or your security software`;
         case 'timeout':

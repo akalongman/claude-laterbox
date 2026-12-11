@@ -16,7 +16,7 @@ import type {
 import type { NoteRow, Queue, Selection } from '../types/index';
 import type { BashVariables } from './bash';
 import { findBash, isWindowsHost, scriptPathOf } from './bash';
-import type { RunFailure } from './failure';
+import type { RunFailure, StartFacts } from './failure';
 import { failureKindOf, failureReason } from './failure';
 import type { FileLook, GateMemo } from './gate';
 import { needsRead } from './gate';
@@ -508,9 +508,19 @@ async function runEngineRaw(
         }
         failure = { kind: 'exited', exitCode: result.exitCode, stderr: result.stderr };
     } catch (error: unknown) {
-        failure = { kind: 'rejected', message: messageOf(error) };
+        failure = { kind: 'rejected', message: messageOf(error), facts: await startFactsOf($, argv[0] ?? '') };
     }
     return failedRun($, failure, launcher.kind, argv[0] ?? '');
+}
+
+// What is gone after a rejected start (spec 4.2): the session's folder, where every run starts, so a folder deleted
+// under the session (a removed worktree) fails every start, and the program the run started. A check that is refused
+// or fails finds nothing gone, and a folder that cannot be read is not checked.
+async function startFactsOf($: EngineInterface, program: string): Promise<StartFacts> {
+    const folder = await $.session.cwd().catch((): string => '');
+    const isGone = async (path: string): Promise<boolean> =>
+        !(await $.fs.exists(path).catch((): boolean => true));
+    return { folder, isFolderGone: folder !== '' && (await isGone(folder)), isProgramGone: await isGone(program) };
 }
 
 // A failed engine run as runEngineRaw reports it (spec 4.2): what the run said goes to the debug log alone, and the
@@ -526,7 +536,8 @@ function failedRun(
     debugLog($, `later: engine run failed: ${rawFailureOf(failure)}`);
     const engineReason =
         failure.kind === 'exited' ? reasonOf(failure.stderr, `exit code ${failure.exitCode}`) : failure.message;
-    return { ok: false, reason: failureReason(failureKindOf(failure, launcher), { started, engineReason }) };
+    const folder = failure.kind === 'rejected' ? failure.facts.folder : '';
+    return { ok: false, reason: failureReason(failureKindOf(failure, launcher), { started, engineReason, folder }) };
 }
 
 // What a failed run said, for the debug log: the rejection's message, or the exit code and the standard error.

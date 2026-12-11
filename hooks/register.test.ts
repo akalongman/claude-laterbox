@@ -52,7 +52,7 @@ type World = {
     readonly fill?: PromptFillResult;
     readonly env?: Readonly<Record<string, string>>; // the variables `$.env.get` reads
     readonly isEnvRefused?: (name: string) => boolean; // which `$.env.get` reads are refused
-    readonly files?: ReadonlyArray<string>; // the paths `$.fs.exists` finds
+    readonly files?: ReadonlyArray<string>; // the paths `$.fs.exists` finds beside the session's folder
     readonly exists?: (path: string) => Promise<boolean | 'deny'>; // answers `$.fs.exists` in place of files
     readonly stat?: (path: string) => FileTimes | 'deny'; // answers `$.fs.stat`; 'deny' refuses it
     readonly cwd?: () => string; // the folder `$.session.cwd()` answers
@@ -162,8 +162,8 @@ function drivePathOf(path: string): string {
 // tests raise has a bottom. Defaults: both registrations succeed, the engine answers as engineReply does (ROWS for
 // `rows`, LISTING for `list`, and it parks or closes by whatever text arrives on standard input), the transcript is
 // empty, the completion answers CLEAN, the fork has nothing to fork, the pane is placed, no pane is open, the draft
-// is empty, a fill succeeds, no variable is set, no file exists (a stat is refused), the session runs in
-// SESSION.cwd and the hook environment names that folder as the project's.
+// is empty, a fill succeeds, no variable is set, no file exists but the session's folder (a stat is refused), the
+// session runs in SESSION.cwd and the hook environment names that folder as the project's.
 function stage(on: On, world: World = {}): Stage {
     const clock = mock.clock(on);
     const recorded: Stage = {
@@ -294,7 +294,9 @@ function stage(on: On, world: World = {}): Stage {
         const path = drivePathOf(e.path);
         recorded.sequence.push('fs.exists');
         recorded.fileChecks.push(path);
-        const found = world.exists === undefined ? (world.files ?? []).includes(path) : await world.exists(path);
+        const folder = world.cwd?.() ?? SESSION.cwd;
+        const found =
+            world.exists === undefined ? [folder, ...(world.files ?? [])].includes(path) : await world.exists(path);
         return found === 'deny' ? { deny: 'a network location' } : { value: found };
     });
     on('fs.stat', (_$, e) => {
@@ -415,7 +417,7 @@ test('an engine exit code without stderr names the code', OFF, async ($, on) => 
     expect(world.debugLines).toEqual(['later: engine run failed: exit code 2']);
 });
 
-// The kit's runs start the script directly, so a start the system cannot make means the script is not there.
+// The kit's runs start the script directly; here the script is not there, and the session's folder is.
 test('an engine that cannot start names the files as incomplete', OFF, async ($, on) => {
     const world = stage(on, { engine: 'deny' });
     await $.session.start(SESSION);
@@ -425,6 +427,45 @@ test('an engine that cannot start names the files as incomplete', OFF, async ($,
     });
     expect(world.debugLines).toHaveLength(1);
     expect(world.debugLines[0]).toMatch(/^later: engine run failed: .*\bspawn ENOENT$/);
+});
+
+// A session whose folder was deleted under it, as a removed worktree is, starts nothing while the plugin's files are
+// all there: the reason names the folder.
+test('an engine that cannot start in a deleted folder names the folder', OFF, async ($, on) => {
+    const world = stage(on, { engine: 'deny', exists: async (path) => path !== SESSION.cwd });
+    await $.session.start(SESSION);
+    const result = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(result).toEqual({
+        text:
+            "later: could not park the note (the session's folder /home/u/projects/org/app no longer exists; restart " +
+            'Claude Code in a folder that exists); typed: x',
+    });
+    expect(world.debugLines).toHaveLength(1);
+    expect(world.debugLines[0]).toMatch(/^later: engine run failed: .*\bspawn ENOENT$/);
+});
+
+// With the folder and the script both there, nothing names the cause, so the reason points to the debug log.
+test('an engine that cannot start with nothing gone asks for the debug log', OFF, async ($, on) => {
+    stage(on, { engine: 'deny', exists: async () => true });
+    await $.session.start(SESSION);
+    const result = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(result).toEqual({
+        text:
+            'later: could not park the note (the queue engine could not run; start Claude Code with --debug for ' +
+            'details); typed: x',
+    });
+});
+
+// A check that is refused finds nothing gone, so the reason is not named on a guess.
+test('an engine that cannot start with the checks refused asks for the debug log', OFF, async ($, on) => {
+    stage(on, { engine: 'deny', exists: async () => 'deny' });
+    await $.session.start(SESSION);
+    const result = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(result).toEqual({
+        text:
+            'later: could not park the note (the queue engine could not run; start Claude Code with --debug for ' +
+            'details); typed: x',
+    });
 });
 
 test('a refused start names the program', OFF, async ($, on) => {
@@ -1479,9 +1520,12 @@ test('on Windows the engine runs through the bash Claude Code chose', OFF, async
     expect(world.toasts).toEqual([]);
 });
 
-// The bash the search found at session start no longer starts: the reason names it and asks for a restart.
+// The bash the search found at session start is gone once a run is made: the reason names it and asks for a
+// restart. The search runs after session start returns, so the bash stays there until the first run.
 test('a bash that is gone asks for a restart', OFF, async ($, on) => {
-    const world = stage(on, { env: WINDOWS, files: [GIT_BASH], engine: 'deny' });
+    const exists = async (path: string): Promise<boolean> =>
+        path === SESSION.cwd || (path === GIT_BASH && world.runs.length === 0);
+    const world = stage(on, { env: WINDOWS, exists, engine: 'deny' });
     await $.session.start(SESSION);
     const result = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
     expect(world.runs[0]?.[0]).toBe(GIT_BASH);
