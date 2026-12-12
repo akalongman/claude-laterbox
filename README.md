@@ -61,13 +61,22 @@ setting, `laterbox.file` (see [Settings](#settings)).
 
 ### `/later <note>`
 
-The command runs the moment it is typed, also while a turn is in flight, and
-prints one line, `later: parked -> <note>`. Before the note is stored a model
-cleans its text (spelling, grammar, a vague reference expanded from the last
-few messages); when the stored text differs from the typed one the line ends
-with `(typed: <text>)`. When every rewrite path fails, the typed text is
-stored. The setting `laterbox.rewrite` chooses the model or turns the rewrite
-off; [What it sends](#what-it-sends) says what each choice sends.
+The command runs the moment it is typed, also while a turn is in flight.
+Before the note is stored a model cleans its text (spelling, grammar, a vague
+reference expanded from the last few messages). When every rewrite path
+fails, the typed text is stored. The setting `laterbox.rewrite` chooses the
+model or turns the rewrite off; [What it sends](#what-it-sends) says what
+each choice sends.
+
+The command prints `later: parked -> <note>`; when the stored text differs
+from the typed one the line ends with `(typed: <text>)`. Claude Code shows a
+command's output when the running turn ends. So that a note typed mid-turn
+is not left unanswered until then, in an interactive session laterbox also
+asks for that first line to be shown on the notification bar above the
+prompt when the park finishes, for a few seconds. A note that could not be
+parked shows its reason the same way. The bar line is best effort: the bar
+holds one line at a time, so behind another notice it can come late or not
+at all, and the command's output is the record.
 
 A note is parked in the queue of the folder the session is in at that moment.
 When the session has moved since it started and that is another queue file
@@ -75,9 +84,9 @@ than the one of the session's project, a second line says so: `later: this
 note is in <file>, not in the queue of this session's project (<project>)`.
 The tool's `add` answers with the same second line.
 
-The output row reaches the model with the next user message, together with a
-hidden note that the parked text is a reminder for a later session, not a
-task for now.
+The output row reaches the model with the next user message. After a
+successful park a hidden note goes with it, saying that the parked text is a
+reminder for a later session, not a task for now.
 
 ### The pane: `/later` alone
 
@@ -206,9 +215,12 @@ What the hooks module does, call by call:
 - **Hooks.** `session.start` registers `/later` and the tool `queue`, reads
   the variables below, and starts the timer that, while the pane is open,
   looks at the queue file every five seconds. `command.run` answers `/later`
-  only: it parks a note or opens the pane. `tool.call` answers the tool
-  `queue` only. `ui.render`, `ui.focus` and `ui.close` draw and drive its
-  own pane only. `session.end` acts on one reason alone, `unload` (the
+  only: it parks a note, opens the pane or lists the queue, and when a
+  `/later <note>` run finishes in an interactive session it asks for the
+  first output line to be shown on the notification bar (`ui.toast`), best
+  effort, as a line that carries no plugin name. `tool.call` answers the
+  tool `queue` only. `ui.render`, `ui.focus` and `ui.close` draw and drive
+  its own pane only. `session.end` acts on one reason alone, `unload` (the
   plugin was turned off or uninstalled while the session goes on): it runs
   the engine's `unlink`, described under [Uninstall](#uninstall).
 - **The one program it starts** (`process.run`): the plugin's own engine,
