@@ -37,6 +37,7 @@ type EngineReply = { readonly exitCode: number; readonly stdout: string; readonl
 type World = {
     readonly register?: 'deny';
     readonly toolRegister?: 'deny'; // refuses `$.tool.register`
+    readonly toast?: 'deny'; // refuses every `$.ui.toast`
     readonly engine?: EngineReply | 'deny' | { readonly deny: string }; // answers every run; 'deny' is spawn ENOENT
     readonly rows?: () => string; // stdout of `later.sh rows`
     readonly closeNote?: (args: ReadonlyArray<string>, text: string) => EngineReply; // answers `done` and `drop`
@@ -72,11 +73,21 @@ const HOOK_NAMES = {
 // What `$.fs.stat` answers for a file, beside its kind.
 type FileTimes = { readonly mtimeMs: number; readonly size: number };
 
+// One answered `$.ui.toast` call that named the notification bar, with the options it passed.
+type BarLine = {
+    readonly text: string;
+    readonly key: string | undefined;
+    readonly timeoutMs: number | undefined;
+    readonly priority: 'low' | 'medium' | undefined;
+};
+
 type Stage = {
     readonly clock: MockClock;
     readonly registered: CommandSpec[];
     readonly tools: RegisteredToolSpec[];
-    readonly toasts: string[];
+    readonly toasts: string[]; // the text of every answered toast that named no place: the box toasts
+    readonly barLines: BarLine[];
+    readonly refusedToasts: string[]; // the text of every toast the world refused
     readonly runs: string[][];
     readonly inits: (ProcessRunInit | undefined)[];
     readonly completions: ModelCompleteInput[];
@@ -171,6 +182,8 @@ function stage(on: On, world: World = {}): Stage {
         registered: [],
         tools: [],
         toasts: [],
+        barLines: [],
+        refusedToasts: [],
         runs: [],
         inits: [],
         completions: [],
@@ -208,7 +221,15 @@ function stage(on: On, world: World = {}): Stage {
         return { value: { tool: `mcp__laterbox__${e.name}` } };
     });
     on('ui.toast', (_$, e) => {
-        recorded.toasts.push(e.text);
+        if (world.toast === 'deny') {
+            recorded.refusedToasts.push(e.text);
+            return { deny: 'refused by the test' };
+        }
+        if (e.place === 'bar') {
+            recorded.barLines.push({ text: e.text, key: e.key, timeoutMs: e.timeoutMs, priority: e.priority });
+        } else {
+            recorded.toasts.push(e.text);
+        }
         return { value: undefined };
     });
     on('ui.log', (_$, e) => {
@@ -343,6 +364,11 @@ const TYPED = 'chek the S3 retry path';
 
 // What the engine stamps on a run typed at the prompt; the kit's `$` takes the event's input whole.
 const AT_PROMPT = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const;
+
+// The bar line a park raises: the fixed key, and neither a time nor a priority of its own.
+function barLine(text: string): BarLine {
+    return { text, key: 'parked', timeoutMs: undefined, priority: undefined };
+}
 
 test('a bare run in a session that is not interactive lists the queue', OFF, async ($, on) => {
     const world = stage(on);
@@ -520,6 +546,8 @@ test('a pane that is not placed is closed again and the list is printed', async 
     expect(engineCalls(world)).toEqual([['rows'], ['list']]);
     expect(result.text).toBe(LISTING.trimEnd());
     expect(result.context?.[0]).toContain('listed the parked notes with /later');
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
 });
 
 test('a refused open prints the list', async ($, on) => {
@@ -529,6 +557,8 @@ test('a refused open prints the list', async ($, on) => {
     expect(world.closes).toEqual([]);
     expect(engineCalls(world)).toEqual([['rows'], ['list']]);
     expect(result.text).toBe(LISTING.trimEnd());
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
 });
 
 function said(role: 'user' | 'assistant', text: string): SessionMessage {
@@ -1598,6 +1628,7 @@ test('refused variable reads leave the engine running directly', OFF, async ($, 
     expect(world.runs[0]?.[0]).toEndWith('/scripts/later.sh');
     await world.clock.settle();
     expect(world.toasts).toEqual([]);
+    expect(world.barLines).toEqual([]);
 });
 
 // On Windows a refused read skips only its own step: without PATH the search still takes SHELL.
@@ -1854,6 +1885,137 @@ test('a typed note prints the notice on a line of its own, after the typed text'
     await $.session.start(SESSION);
     const result = await $.command.run({ command: 'later', args: TYPED, ...AT_PROMPT });
     expect(result.text).toBe(`later: parked -> ${CLEAN} (typed: ${TYPED})\n${NOTICE}`);
+});
+
+// A session folder whose name holds a line break, the one way a park's line gets one.
+const BROKEN_FOLDER = '/home/u/projects/org/a\nb';
+
+test('a park in an interactive session shows its line on the bar', OFF, async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    const parked = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(parked.text).toBe('later: parked -> x');
+    expect(world.barLines).toEqual([barLine('later: parked -> x')]);
+    expect(world.toasts).toEqual([]);
+});
+
+test('two parks raise two bar lines under one key', OFF, async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    await $.command.run({ command: 'later', args: 'y', ...AT_PROMPT });
+    expect(world.barLines).toEqual([barLine('later: parked -> x'), barLine('later: parked -> y')]);
+    expect(world.toasts).toEqual([]);
+});
+
+test('the bar line carries the typed text and leaves the notice to the answer', async ($, on) => {
+    const world = stage(on, { add: addsAstray });
+    await $.session.start(SESSION);
+    const result = await $.command.run({ command: 'later', args: TYPED, ...AT_PROMPT });
+    expect(result.text).toBe(`later: parked -> ${CLEAN} (typed: ${TYPED})\n${NOTICE}`);
+    expect(world.barLines).toEqual([barLine(`later: parked -> ${CLEAN} (typed: ${TYPED})`)]);
+    expect(world.toasts).toEqual([]);
+});
+
+test('a refusal shows on the bar', OFF, async ($, on) => {
+    const world = stage(on, { engine: 'deny' });
+    await $.session.start(SESSION);
+    const refused = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    const line = "later: could not park the note (laterbox's files are incomplete; reinstall the plugin); typed: x";
+    expect(refused.text).toBe(line);
+    expect(world.barLines).toEqual([barLine(line)]);
+    expect(world.toasts).toEqual([]);
+});
+
+test("a refusal's bar line stops at its first line break", OFF, async ($, on) => {
+    const world = stage(on, {
+        engine: 'deny',
+        cwd: () => BROKEN_FOLDER,
+        exists: async (path) => !path.includes('a\nb'),
+    });
+    await $.session.start({ ...SESSION, cwd: BROKEN_FOLDER });
+    const refused = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(refused.text).toBe(
+        `later: could not park the note (the session's folder ${BROKEN_FOLDER} no longer exists; restart ` +
+            'Claude Code in a folder that exists); typed: x',
+    );
+    expect(world.barLines).toEqual([
+        barLine("later: could not park the note (the session's folder /home/u/projects/org/a"),
+    ]);
+});
+
+test("a long note's line is passed whole", OFF, async ($, on) => {
+    const note = 'y'.repeat(2000);
+    const world = stage(on);
+    await $.session.start(SESSION);
+    await $.command.run({ command: 'later', args: note, ...AT_PROMPT });
+    expect(world.barLines).toEqual([barLine(`later: parked -> ${note}`)]);
+    expect(world.barLines[0]?.text).toHaveLength(2017);
+});
+
+test('a run another plugin starts shows the bar line', OFF, async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    await $.command.run({
+        command: 'later',
+        args: 'x',
+        origin: { kind: 'plugin', name: 'other' },
+        presentation: AT_PROMPT.presentation,
+    });
+    expect(world.barLines).toEqual([barLine('later: parked -> x')]);
+});
+
+test('a refused toast is tried once and changes nothing', OFF, async ($, on) => {
+    const world = stage(on, { toast: 'deny' });
+    await $.session.start(SESSION);
+    const parked = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(parked).toEqual({
+        text: 'later: parked -> x',
+        context: [
+            'The user parked a follow-up note for a later session with /later: "x". ' +
+                'It is a reminder, not a task for now; do not act on it unless the user asks.',
+        ],
+    });
+    expect(world.refusedToasts).toEqual(['later: parked -> x']);
+    expect(world.runs).toHaveLength(1);
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
+});
+
+test('a session that is not interactive shows no bar line', OFF, async ($, on) => {
+    const world = stage(on);
+    await $.session.start(HEADLESS);
+    await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
+});
+
+test('a bare /later shows no bar line', async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    await $.command.run({ command: 'later', args: '', ...AT_PROMPT });
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
+});
+
+test('the queue tool shows no bar line', async ($, on) => {
+    const world = stage(on);
+    await $.session.start(SESSION);
+    await $.tool.call({ tool: QUEUE_TOOL, action: 'add', note: 'x' });
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
+});
+
+test("the pane's add shows no bar line, a typed note beside the open pane does", OFF, async ($, on) => {
+    const world = stage(on, liveQueue([]).world);
+    const ui = await openPane($, 'terminal');
+    await ui.press({ key: 'add' });
+    await ui.input({ key: 'new-note', text: 'x' });
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
+    await $.command.run({ command: 'later', args: 'y', ...AT_PROMPT });
+    expect(world.barLines).toEqual([barLine('later: parked -> y')]);
+    expect(world.toasts).toEqual([]);
 });
 
 // A failure nothing in the hook expects: the host's answer to a run lacks its standard output, which the hook reads

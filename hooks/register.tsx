@@ -100,6 +100,9 @@ type QueueLook = {
 const COMMAND_DESCRIPTION =
     'Park a note for a later session, even while Claude is working; alone, open the parked notes.';
 
+// The key of the one line a park keeps on the notification bar: a later park's line replaces an earlier one.
+const PARKED_KEY = 'parked';
+
 // The notes pane, one per session, drawn from the four values below.
 const PANE = 'later-notes';
 
@@ -894,6 +897,18 @@ function debugLog($: EngineInterface, text: string): void {
     }
 }
 
+// Asks for a park's line on the notification bar by the prompt, since the host shows a command's row only when the
+// running turn ends. The bar has one row, so the line is cut at its first line break, and the host's own time and
+// priority stand. Best effort: the bar may show the line late or never.
+function confirmOnBar($: EngineInterface, line: string): void {
+    const [first = ''] = line.split('\n');
+    try {
+        $.ui.toast(first, { place: 'bar', key: PARKED_KEY });
+    } catch {
+        // The command's answer is the record and must not depend on this line.
+    }
+}
+
 // The flag is cleared before the close, so a refresh does not read for a pane on its way out. A close a hook
 // refuses leaves the pane open, and the flag says so again.
 async function closePane($: EngineInterface, session: PaneSession): Promise<void> {
@@ -1236,6 +1251,9 @@ export const register: Register = (on, options) => {
             return session.isInteractive ? openPane($, session) : listQueue($, session);
         }
         const parked = await park($, mode, session, typed);
+        if (session.isInteractive) {
+            confirmOnBar($, parked.line);
+        }
         if (!parked.ok) {
             return { text: parked.line };
         }
