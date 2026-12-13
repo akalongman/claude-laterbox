@@ -5,7 +5,7 @@ A Claude Code plugin that parks follow-up notes for a later session.
 alone opens a pane to work through the parked notes, and `later` reaches the
 same queue from any terminal.
 
-![A note parked with /later in a terminal session, and the pane of parked notes below it](docs/images/laterbox-pane.png)
+![A terminal recording: /later typed while Claude Code works, the parked line on the notification bar, then the pane of parked notes](docs/images/laterbox-demo.gif)
 
 ## Install
 
@@ -90,6 +90,8 @@ successful park a hidden note goes with it, saying that the parked text is a
 reminder for a later session, not a task for now.
 
 ### The pane: `/later` alone
+
+![A note parked with /later in a terminal session, and the pane of parked notes below it](docs/images/laterbox-pane.png)
 
 `/later` alone opens a pane of the parked notes, above the prompt (beside
 the transcript in fullscreen), and gives it the keys:
