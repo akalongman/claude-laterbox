@@ -69,14 +69,15 @@ model or turns the rewrite off; [What it sends](#what-it-sends) says what
 each choice sends.
 
 The command prints `later: parked -> <note>`; when the stored text differs
-from the typed one the line ends with `(typed: <text>)`. Claude Code shows a
-command's output when the running turn ends. So that a note typed mid-turn
-is not left unanswered until then, in an interactive session laterbox also
-asks for that first line to be shown on the notification bar above the
-prompt when the park finishes, for a few seconds. A note that could not be
-parked shows its reason the same way. The bar line is best effort: the bar
-holds one line at a time, so behind another notice it can come late or not
-at all, and the command's output is the record.
+from the typed one the line ends with `(typed: <text>)`. While a turn is
+running, Claude Code shows a command's output only when that turn ends. So
+that a note typed mid-turn is not left unanswered until then, in an
+interactive session laterbox also asks for that first line to be shown on
+the notification bar above the prompt when the park finishes, for a few
+seconds. A note that could not be parked shows its reason the same way. The
+bar line is best effort: the bar holds one line at a time, so behind another
+notice it can come late or not at all, and the command's output is the
+record.
 
 A note is parked in the queue of the folder the session is in at that moment.
 When the session has moved since it started and that is another queue file

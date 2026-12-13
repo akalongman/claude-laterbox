@@ -383,6 +383,8 @@ test('a bare run in a session that is not interactive lists the queue', OFF, asy
     expect(result.context).toHaveLength(1);
     expect(result.context?.[0]).toContain('listed the parked notes with /later');
     expect(result.context?.[0]).toContain('not tasks for now');
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
 });
 
 test('whitespace alone counts as a bare run', OFF, async ($, on) => {
@@ -1942,6 +1944,7 @@ test("a refusal's bar line stops at its first line break", OFF, async ($, on) =>
     expect(world.barLines).toEqual([
         barLine("later: could not park the note (the session's folder /home/u/projects/org/a"),
     ]);
+    expect(world.toasts).toEqual([]);
 });
 
 test("a long note's line is passed whole", OFF, async ($, on) => {
@@ -1951,6 +1954,7 @@ test("a long note's line is passed whole", OFF, async ($, on) => {
     await $.command.run({ command: 'later', args: note, ...AT_PROMPT });
     expect(world.barLines).toEqual([barLine(`later: parked -> ${note}`)]);
     expect(world.barLines[0]?.text).toHaveLength(2017);
+    expect(world.toasts).toEqual([]);
 });
 
 test('a run another plugin starts shows the bar line', OFF, async ($, on) => {
@@ -1963,6 +1967,7 @@ test('a run another plugin starts shows the bar line', OFF, async ($, on) => {
         presentation: AT_PROMPT.presentation,
     });
     expect(world.barLines).toEqual([barLine('later: parked -> x')]);
+    expect(world.toasts).toEqual([]);
 });
 
 test('a refused toast is tried once and changes nothing', OFF, async ($, on) => {
@@ -1986,6 +1991,15 @@ test('a session that is not interactive shows no bar line', OFF, async ($, on) =
     const world = stage(on);
     await $.session.start(HEADLESS);
     await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(world.barLines).toEqual([]);
+    expect(world.toasts).toEqual([]);
+});
+
+test('a refusal in a session that is not interactive shows no bar line', OFF, async ($, on) => {
+    const world = stage(on, { engine: 'deny' });
+    await $.session.start(HEADLESS);
+    const refused = await $.command.run({ command: 'later', args: 'x', ...AT_PROMPT });
+    expect(refused.text).toStartWith('later: could not park the note (');
     expect(world.barLines).toEqual([]);
     expect(world.toasts).toEqual([]);
 });
