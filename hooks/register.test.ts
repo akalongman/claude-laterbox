@@ -1070,15 +1070,16 @@ for (const surface of SURFACES) {
             expect(await shows(ui, `later: parked -> ${CLEAN} (typed: ${TYPED})`)).toBe(true);
         });
 
-        // A canary, not a behaviour: the test kit (2.1.296 to 2.1.327) refuses laterbox's own $.ui.focus before any
-        // hook sees it, so the ring's moves are never recorded here. When this fails, the kit carries the move out:
-        // assert `toContain('new-note')` instead, and check the moves of j, k and a closed input the same way.
-        test('the test kit does not yet carry out the move into the input', async ($, on) => {
+        // The test kit refused laterbox's own $.ui.focus before any hook saw it up to 2.1.346 at least, and 2.1.351
+        // carries it out. CI runs the plugin's floor and the newest build, so both records pass, and a move to any
+        // other element fails. Once the floor carries the move out, assert `toEqual(['new-note'])`, and check the
+        // moves of j, k and a closed input the same way.
+        test('adding moves the ring to the input and nowhere else, where the kit records the move', async ($, on) => {
             const world = stage(on);
             const ui = await openPane($, surface);
             await ui.press({ key: 'add' });
             expect(await ui.find({ type: 'Input', key: 'new-note' })).toBeDefined();
-            expect(world.focuses).toEqual([]);
+            expect([[], ['new-note']]).toContainEqual(world.focuses);
         });
 
         test('an empty submit returns to the action line', OFF, async ($, on) => {
