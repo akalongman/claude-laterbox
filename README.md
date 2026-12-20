@@ -26,6 +26,26 @@ or inside a session:
 For a team, run the two terminal commands with `--scope project` inside the
 repository once and commit the `.claude/settings.json` they write.
 
+### What Claude Code says at install
+
+Two messages can appear at or after install. Neither needs an action.
+
+- **`3 userConfig options not yet set`.** These are the plugin's three
+  [settings](#settings). Each has a default, and Laterbox works with the
+  defaults until you change one. Claude Code counts a setting as not set
+  until a value is stored for it, whether or not it has a default.
+- **A hook that Claude Code "couldn't check" and that "may approve or
+  rewrite" tool calls** (in `/plugin`, and under Permissions in
+  `claude plugin details laterbox@akalongman`). As of Claude Code 2.1.353
+  every plugin that ships a hooks module gets this line, whatever the module
+  does ([anthropics/claude-code#118257](https://github.com/anthropics/claude-code/issues/118257)).
+  Laterbox's module hooks one tool call, its own tool
+  `mcp__laterbox__queue`, and never sees a call to another tool;
+  [What it runs](#what-it-runs) has the detail. To read the list yourself,
+  run `claude plugin validate` on a clone of this repository: it prints
+  every hook with its matcher, `tool.call{tool=mcp__laterbox__queue}` among
+  them.
+
 Laterbox needs Claude Code 2.1.339 or later; see [Requirements](#requirements).
 
 ## What you type
